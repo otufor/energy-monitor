@@ -80,6 +80,32 @@ async function tryNotify(token: string, message: string) {
 }
 
 /**
+ * 積算値が maxCount のどれだけ近くまで来ていたら「一周した」とみなすかの比率。
+ * 有効桁数いっぱいまで進んでいた場合のみ真の巻き戻りと判定する。
+ */
+const WRAP_THRESHOLD_RATIO = 0.9;
+
+/** 積算値の減少をどう解釈したか */
+type CumDecrease = "none" | "wrap" | "anomaly";
+
+/**
+ * 直前の積算値からの減少を分類する。
+ *
+ * 単に「減った」だけでは、有効桁数を使い切った正常な一周と、
+ * メーター交換やデータ異常による減少とを区別できない。
+ * EPC 0xD7（有効桁数）から導いた maxCount を使い、
+ * 直前値が上限付近まで来ていた場合のみ巻き戻りとみなす。
+ */
+export function classifyCumDecrease(
+  prevCumRaw: number | null,
+  currentCumRaw: number,
+  maxCount: number,
+): CumDecrease {
+  if (prevCumRaw === null || prevCumRaw <= currentCumRaw) return "none";
+  return prevCumRaw >= maxCount * WRAP_THRESHOLD_RATIO ? "wrap" : "anomaly";
+}
+
+/**
  * Nature Remo からデータを収集して D1 に記録するメインコレクター。
  * 積算電力量のオーバーフロー検知と閾値超過アラートも行う。
  *
@@ -97,8 +123,8 @@ export async function collector(env: Env) {
     "SELECT cum_raw FROM power_log ORDER BY ts DESC LIMIT 1",
   ).first<{ cum_raw: number }>();
 
-  // カウンターがリセットされた（オーバーフロー）かどうかを INSERT 前に確定させる
-  const isOverflow = prev !== null && prev.cum_raw > data.cum_raw;
+  // 積算値の減少をどう解釈するかは INSERT 前に確定させる
+  const decrease = classifyCumDecrease(prev?.cum_raw ?? null, data.cum_raw, data.maxCount);
 
   await env.DB.prepare(
     `INSERT INTO power_log (ts, watts, ampere, cum_raw, cum_kwh)
@@ -109,10 +135,16 @@ export async function collector(env: Env) {
 
   if (!env.LINE_TOKEN) return;
 
-  if (isOverflow) {
+  if (decrease === "wrap") {
     await tryNotify(
       env.LINE_TOKEN,
-      `ℹ️ 積算電力量カウンターがリセットされました\n(${prev!.cum_raw} → ${data.cum_raw})`,
+      `ℹ️ 積算電力量カウンターが一周しました\n(${prev!.cum_raw} → ${data.cum_raw} / 上限 ${data.maxCount})`,
+    );
+  } else if (decrease === "anomaly") {
+    await tryNotify(
+      env.LINE_TOKEN,
+      `⚠️ 積算電力量が減少しました\n(${prev!.cum_raw} → ${data.cum_raw})\n` +
+        `上限 ${data.maxCount} に達していないため、メーター交換やデータ異常の可能性があります。`,
     );
   }
 

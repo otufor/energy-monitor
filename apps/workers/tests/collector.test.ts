@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
-import { collector, extractSmartMeterData } from "../src/collector";
+import { classifyCumDecrease, collector, extractSmartMeterData } from "../src/collector";
 import type { Env } from "../src/index";
 import { unitFactor } from "@energy-monitor/types";
 import type { NatureRemoAppliance } from "@energy-monitor/types";
@@ -231,10 +231,10 @@ describe("collector", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("通知が失敗しても計測値の INSERT は実行される", async () => {
-    // オーバーフロー状態（prev 9999 > 現在 10）かつ LINE が 401 を返す。
+    // 積算値が減少（prev 999000 > 現在 10）し、かつ LINE が 401 を返す。
     // 通知を INSERT より先に await していると INSERT に到達せず、
     // 以降 prev が更新されないまま毎分失敗し続けて収集が復旧しなくなる。
-    const { db, bind, run } = makeMockDb(9999);
+    const { db, bind, run } = makeMockDb(999000);
     const fetchMock = stubFetch(smartMeterResponse(500, 10), false);
 
     await expect(collector(makeCollectorEnv(db))).resolves.toBeUndefined();
@@ -244,18 +244,53 @@ describe("collector", () => {
     expect(lineCalls(fetchMock)).toHaveLength(1);
   });
 
-  it("オーバーフロー検知時は通知を送り、かつ INSERT も実行する", async () => {
+  it("上限付近からの減少は一周として通知し、かつ INSERT も実行する", async () => {
+    // 6 桁 → maxCount 999999。999000 は上限の 90% を超えているので巻き戻り
+    const { db, run } = makeMockDb(999000);
+    const fetchMock = stubFetch(smartMeterResponse(500, 10), true);
+
+    await collector(makeCollectorEnv(db));
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(lineMessage(fetchMock)).toContain("一周しました");
+  });
+
+  it("上限に達していない減少は異常として通知する", async () => {
+    // 9999 は maxCount 999999 の 90% に遠く及ばないので、一周ではなく
+    // メーター交換やデータ異常を疑うべきケース
     const { db, run } = makeMockDb(9999);
     const fetchMock = stubFetch(smartMeterResponse(500, 10), true);
 
     await collector(makeCollectorEnv(db));
 
     expect(run).toHaveBeenCalledTimes(1);
-    expect(lineMessage(fetchMock)).toContain("カウンターがリセット");
+    const msg = lineMessage(fetchMock);
+    expect(msg).toContain("積算電力量が減少しました");
+    expect(msg).not.toContain("一周しました");
+  });
+
+  it("積算値が増えている通常時は減少通知を送らない", async () => {
+    const { db, run } = makeMockDb(100);
+    const fetchMock = stubFetch(smartMeterResponse(500, 200), true);
+
+    await collector(makeCollectorEnv(db));
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(lineCalls(fetchMock)).toHaveLength(0);
+  });
+
+  it("初回収集（直前データなし）でも減少通知を送らない", async () => {
+    const { db, run } = makeMockDb(null);
+    const fetchMock = stubFetch(smartMeterResponse(500, 10), true);
+
+    await collector(makeCollectorEnv(db));
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(lineCalls(fetchMock)).toHaveLength(0);
   });
 
   it("LINE_TOKEN が空なら通知せず INSERT のみ実行する", async () => {
-    const { db, run } = makeMockDb(9999);
+    const { db, run } = makeMockDb(999000);
     const fetchMock = stubFetch(smartMeterResponse(9999, 10), true);
 
     await collector(makeCollectorEnv(db, { LINE_TOKEN: "" }));
@@ -272,5 +307,21 @@ describe("collector", () => {
 
     expect(run).toHaveBeenCalledTimes(1);
     expect(lineMessage(fetchMock)).toContain("消費電力が高い状態です");
+  });
+});
+
+describe("classifyCumDecrease", () => {
+  const MAX = 999999; // 6 桁
+  const boundary = MAX * 0.9; // 899999.1
+
+  it.each([
+    ["直前データなし", null, 10, "none"],
+    ["増加している", 100, 200, "none"],
+    ["同値", 100, 100, "none"],
+    ["上限の 90% 丁度からの減少は一周", Math.ceil(boundary), 10, "wrap"],
+    ["上限の 90% 未満からの減少は異常", Math.floor(boundary) - 1, 10, "anomaly"],
+    ["ごく小さい値からの減少は異常", 9999, 10, "anomaly"],
+  ] as const)("%s", (_label, prev, current, expected) => {
+    expect(classifyCumDecrease(prev, current, MAX)).toBe(expected);
   });
 });
