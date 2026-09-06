@@ -18,6 +18,12 @@ jobs:
         with:
           cache: true
           node-version: 22
+      - name: Format / lint / typecheck
+        run: vp check
+
+      - name: Test (workers)
+        run: vp run workers#test
+
       - run: vp run workers#deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

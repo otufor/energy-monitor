@@ -18,9 +18,20 @@ jobs:
         with:
           cache: true
           node-version: 22
+      - name: Format / lint / typecheck
+        run: vp check
+
+      - name: Test (dashboard)
+        run: vp run dashboard#test
+
       - run: vp run dashboard#build
         env:
           VITE_WORKERS_API_URL: ${{ secrets.WORKERS_API_URL }}
+
+      # 動的に組み立てた Tailwind クラスが CSS から欠落していないか成果物を検査する
+      - name: Verify dashboard CSS
+        run: node scripts/verify-dashboard-css.mjs
+
       - name: Deploy to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
