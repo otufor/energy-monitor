@@ -7,6 +7,12 @@ export interface PowerLog {
   cum_raw: number;
   /** 正方向積算電力量 (kWh)。係数×単位を適用済み */
   cum_kwh: number;
+  /**
+   * バケット内の最大瞬時電力 (W)。
+   * 長期間のクエリでサーバー側が間引いた場合のみ含まれる。
+   * watts は平均値になるため、ピーク検出にはこちらを使う。
+   */
+  watts_max?: number;
 }
 
 export interface DailySummary {

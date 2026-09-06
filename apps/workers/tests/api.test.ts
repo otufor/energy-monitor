@@ -294,3 +294,87 @@ describe("API auth", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("間引き (resolution)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  /** prepare に渡された SQL を返す */
+  const sqlOf = () => String(mockD1.prepare.mock.calls[0][0]);
+  /** bind に渡された引数を返す */
+  const bindArgs = () => mockD1.prepare().bind.mock.calls[0];
+
+  const stubRows = () => {
+    mockD1.prepare.mockReturnValue({
+      bind: vi.fn().mockReturnValue({
+        all: vi.fn().mockResolvedValue({ results: [] }),
+      }),
+    });
+  };
+
+  it("短い期間は生データをそのまま返す（集約しない）", async () => {
+    stubRows();
+    // 1 時間 = 60 点。MAX_POINTS 以内なので間引く必要がない
+    const res = await makeApp(makeEnv())(
+      "/api/power/range?from=2025-01-01T00:00:00Z&to=2025-01-01T01:00:00Z",
+    );
+
+    expect(res.status).toBe(200);
+    expect(sqlOf()).not.toContain("GROUP BY");
+    expect(bindArgs()).toEqual(["2025-01-01 00:00:00", "2025-01-01 01:00:00"]);
+  });
+
+  it("長い期間はバケット集約して点数を抑える", async () => {
+    stubRows();
+    // 90 日 = 7,776,000 秒。3600 秒だと 2160 点で MAX_POINTS(2000) を超えるため
+    // 次の 10800 秒（3 時間）が選ばれる
+    const res = await makeApp(makeEnv())(
+      "/api/power/range?from=2025-01-01T00:00:00Z&to=2025-04-01T00:00:00Z",
+    );
+
+    expect(res.status).toBe(200);
+    expect(sqlOf()).toContain("GROUP BY");
+    expect(sqlOf()).toContain("watts_max");
+    expect(bindArgs()).toEqual([10800, 10800, "2025-01-01 00:00:00", "2025-04-01 00:00:00", 10800]);
+  });
+
+  it("resolution を明示指定するとその粒度が使われる", async () => {
+    stubRows();
+    const res = await makeApp(makeEnv())(
+      "/api/power/range?from=2025-01-01T00:00:00Z&to=2025-01-01T01:00:00Z&resolution=900",
+    );
+
+    expect(res.status).toBe(200);
+    expect(sqlOf()).toContain("GROUP BY");
+    expect(bindArgs()[0]).toBe(900);
+  });
+
+  it("許可されていない resolution は 400 を返す", async () => {
+    stubRows();
+    const res = await makeApp(makeEnv())(
+      "/api/power/range?from=2025-01-01T00:00:00Z&to=2025-01-01T01:00:00Z&resolution=7",
+    );
+
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toContain("resolution must be one of");
+  });
+
+  it("recent も長い期間ではバケット集約する", async () => {
+    stubRows();
+    // 7 日 = 604,800 秒。300 秒だと 2016 点で超えるため 900 秒が選ばれる
+    const res = await makeApp(makeEnv())("/api/power/recent?minutes=10080");
+
+    expect(res.status).toBe(200);
+    expect(sqlOf()).toContain("GROUP BY");
+    expect(bindArgs()).toEqual([900, 900, -10080, 900]);
+  });
+
+  it("recent の既定 60 分は生データのまま", async () => {
+    stubRows();
+    const res = await makeApp(makeEnv())("/api/power/recent");
+
+    expect(res.status).toBe(200);
+    expect(sqlOf()).not.toContain("GROUP BY");
+    expect(bindArgs()).toEqual([-60]);
+  });
+});
