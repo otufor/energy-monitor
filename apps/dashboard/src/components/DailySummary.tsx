@@ -5,33 +5,35 @@ export const DailySummary = () => {
   const today = format(new Date(), "yyyy-MM-dd");
   const { data } = useDailySummary(today);
 
+  // Tailwind は静的解析でクラス名を収集するため、`bg-${color}-50` のように
+  // 組み立てたクラスは CSS に出力されない。必ずリテラルで持つこと。
   const cards = [
     {
       label: "消費電力量",
       value: data?.total_kwh != null ? `${data.total_kwh.toFixed(2)} kWh` : "---",
-      color: "blue",
+      className: "bg-blue-50 border-blue-100",
     },
     {
       label: "ピーク電力",
       value: data?.peak_watts != null ? `${data.peak_watts} W` : "---",
-      color: "red",
+      className: "bg-red-50 border-red-100",
     },
     {
       label: "平均電力",
       value: data?.avg_watts != null ? `${data.avg_watts} W` : "---",
-      color: "green",
+      className: "bg-green-50 border-green-100",
     },
     {
       label: "電気代概算",
       value: data?.cost_yen != null ? `${data.cost_yen} 円` : "---",
-      color: "yellow",
+      className: "bg-yellow-50 border-yellow-100",
     },
   ] as const;
 
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-      {cards.map(({ label, value, color }) => (
-        <div key={label} className={`bg-${color}-50 border border-${color}-100 rounded-xl p-4`}>
+      {cards.map(({ label, value, className }) => (
+        <div key={label} className={`${className} border rounded-xl p-4`}>
           <p className="text-sm text-gray-500">{label}</p>
           <p className="text-2xl font-bold mt-1">{value}</p>
         </div>
