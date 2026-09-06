@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { collector } from "./collector";
 import { powerRouter } from "./api";
+import { exportDailyCsv, previousJstDate } from "./export";
 
 export interface Env {
   DB: D1Database;
@@ -95,9 +96,33 @@ export const createApp = () => {
 
 const app = createApp();
 
+/**
+ * 日次アーカイブの cron 式（UTC）。UTC 15:30 = JST 翌 0:30。
+ * JST の 1 日が終わった直後に、その日ぶんの CSV を R2 へ退避する。
+ * wrangler.toml の [triggers] と一致させること。
+ */
+export const DAILY_EXPORT_CRON = "30 15 * * *";
+
+/** cron の種類に応じて実行するジョブを振り分ける */
+export async function runScheduled(cron: string, scheduledTime: number, env: Env) {
+  if (cron === DAILY_EXPORT_CRON) {
+    const date = previousJstDate(new Date(scheduledTime));
+    try {
+      const { rows } = await exportDailyCsv(env, date);
+      console.log(`daily export: ${date} (${rows} rows)`);
+    } catch (e) {
+      // アーカイブの失敗で毎分の収集まで巻き込まないよう、ここで握る
+      console.error("daily export failed:", e instanceof Error ? e.message : String(e));
+    }
+    return;
+  }
+
+  await collector(env);
+}
+
 export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(collector(env));
+    ctx.waitUntil(runScheduled(event.cron, event.scheduledTime, env));
   },
 };

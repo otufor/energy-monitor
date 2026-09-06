@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "./index";
 import type { PowerLog, DailySummary } from "@energy-monitor/types";
+import { exportDailyCsv, R2NotConfiguredError } from "./export";
 
 export const powerRouter = new Hono<{ Bindings: Env }>();
 
@@ -157,22 +158,14 @@ powerRouter.post("/export/daily", async (c) => {
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return c.json({ error: "date must be in YYYY-MM-DD format" }, 400);
   }
-  const { results } = await c.env.DB.prepare(
-    `SELECT ts, watts, ampere, cum_raw, cum_kwh FROM power_log
-     WHERE date(ts, '+9 hours') = ? ORDER BY ts ASC`,
-  )
-    .bind(date)
-    .all<PowerLog>();
 
-  const csv = [
-    "ts,watts,ampere,cum_raw,cum_kwh",
-    ...results.map((r) => `${r.ts},${r.watts},${r.ampere},${r.cum_raw},${r.cum_kwh}`),
-  ].join("\n");
-
-  if (!c.env.R2) return c.json({ error: "R2 binding is not configured" }, 503);
-  await c.env.R2.put(`daily/${date}.csv`, csv, {
-    httpMetadata: { contentType: "text/csv" },
-  });
-
-  return c.json({ ok: true, rows: results.length });
+  try {
+    const { rows } = await exportDailyCsv(c.env, date);
+    return c.json({ ok: true, rows });
+  } catch (e) {
+    if (e instanceof R2NotConfiguredError) {
+      return c.json({ error: e.message }, 503);
+    }
+    throw e;
+  }
 });

@@ -4,8 +4,10 @@ compatibility_date = "2025-01-01"
 compatibility_flags = ["nodejs_compat"]
 
 [triggers]
-crons = ["* * * * *"] # 毎分: データ収集
-# crons = ["0 0 * * *"]     # 毎日0時: 日次CSV → R2
+crons = [
+  "* * * * *", # 毎分: データ収集
+  "30 15 * * *", # UTC 15:30 = JST 翌 0:30: 前日ぶんの CSV を R2 へ退避
+]
 
 [[d1_databases]]
 binding = "DB"
