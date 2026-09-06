@@ -6,7 +6,9 @@
 - Vite+ (`vp`) インストール済み
 - Cloudflare アカウント
 - Nature Remo E2 Lite と Nature Remo アカウント
-- LINE Notify トークン（通知用）
+- LINE Notify トークン（通知用・**サービス終了済み**）
+
+> **注意**: LINE Notify は 2025-03-31 でサービス終了しました。現状 `LINE_TOKEN` を設定しても通知は届きません（送信失敗はログに記録されるだけで、データ収集には影響しません）。通知が必要な場合は LINE Messaging API 等への移行が必要です。
 
 ---
 
@@ -52,8 +54,7 @@ wrangler r2 bucket create energy-reports
 # https://home.nature.global → アカウント → アクセストークン発行
 wrangler secret put NATURE_TOKEN
 
-# LINE Notify トークン
-# https://notify-bot.line.me/my/ → トークン発行
+# LINE Notify トークン（サービス終了済み。設定しても通知は届かない）
 wrangler secret put LINE_TOKEN
 
 # 書き込み系 API / 手動収集用の認証キー
@@ -119,7 +120,7 @@ GitHub リポジトリの Settings → Secrets and variables → Actions に追�
 | `R2_ACCESS_KEY_ID`     | R2 API トークン（アクセスキー ID）                   |
 | `R2_SECRET_ACCESS_KEY` | R2 API トークン（シークレットキー）                  |
 | `R2_BUCKET`            | `energy-reports`                                     |
-| `LINE_TOKEN`           | LINE Notify トークン                                 |
+| `LINE_TOKEN`           | LINE Notify トークン（サービス終了済み）             |
 | `API_KEY`              | 書き込み系 API / 手動収集用の認証キー                |
 
 ## 7. 動作確認

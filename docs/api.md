@@ -155,7 +155,7 @@ REST API ではなく Workers の Scheduled Handler として動作する。
 | 名前                    | 種別   | 説明                                         |
 | ----------------------- | ------ | -------------------------------------------- |
 | `NATURE_TOKEN`          | Secret | Nature Remo API アクセストークン             |
-| `LINE_TOKEN`            | Secret | LINE Notify トークン                         |
+| `LINE_TOKEN`            | Secret | LINE Notify トークン（サービス終了済み）     |
 | `API_KEY`               | Secret | `POST` 系 API と `/dev/collect` の認証キー   |
 | `COST_PER_KWH`          | Var    | 1 kWh あたりの電気代（円）。デフォルト `30`  |
 | `ALERT_THRESHOLD_WATTS` | Var    | 高電力アラートの閾値（W）。デフォルト `3000` |

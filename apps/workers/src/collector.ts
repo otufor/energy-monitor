@@ -67,8 +67,25 @@ async function notifyLine(token: string, message: string) {
 }
 
 /**
+ * 通知を送るが、失敗しても収集本体を止めない。
+ * 通知はあくまで副次的な機能であり、送信できないことを理由に
+ * 計測値の記録を諦めるべきではないため、ここでエラーを吸収する。
+ */
+async function tryNotify(token: string, message: string) {
+  try {
+    await notifyLine(token, message);
+  } catch (e) {
+    console.error("LINE notify failed:", e instanceof Error ? e.message : String(e));
+  }
+}
+
+/**
  * Nature Remo からデータを収集して D1 に記録するメインコレクター。
  * 積算電力量のオーバーフロー検知と閾値超過アラートも行う。
+ *
+ * 記録を通知より先に行うのは、通知の失敗で INSERT が飛ばされると
+ * オーバーフロー直後の cum_raw が DB に残り続け、以降毎分同じ経路で
+ * 失敗して収集が二度と復旧しなくなるため。
  */
 export async function collector(env: Env) {
   const appliances = await fetchNatureRemo(env.NATURE_TOKEN);
@@ -80,15 +97,8 @@ export async function collector(env: Env) {
     "SELECT cum_raw FROM power_log ORDER BY ts DESC LIMIT 1",
   ).first<{ cum_raw: number }>();
 
-  if (prev && prev.cum_raw > data.cum_raw) {
-    // カウンターがリセットされた（オーバーフロー）
-    if (env.LINE_TOKEN) {
-      await notifyLine(
-        env.LINE_TOKEN,
-        `ℹ️ 積算電力量カウンターがリセットされました\n(${prev.cum_raw} → ${data.cum_raw})`,
-      );
-    }
-  }
+  // カウンターがリセットされた（オーバーフロー）かどうかを INSERT 前に確定させる
+  const isOverflow = prev !== null && prev.cum_raw > data.cum_raw;
 
   await env.DB.prepare(
     `INSERT INTO power_log (ts, watts, ampere, cum_raw, cum_kwh)
@@ -97,13 +107,20 @@ export async function collector(env: Env) {
     .bind(data.watts, data.ampere, data.cum_raw, data.cum_kwh)
     .run();
 
-  if (env.LINE_TOKEN) {
-    const threshold = parseFloat(env.ALERT_THRESHOLD_WATTS);
-    if (data.watts > threshold) {
-      await notifyLine(
-        env.LINE_TOKEN,
-        `⚠️ 消費電力が高い状態です\n現在: ${data.watts} W (閾値: ${threshold} W)`,
-      );
-    }
+  if (!env.LINE_TOKEN) return;
+
+  if (isOverflow) {
+    await tryNotify(
+      env.LINE_TOKEN,
+      `ℹ️ 積算電力量カウンターがリセットされました\n(${prev!.cum_raw} → ${data.cum_raw})`,
+    );
+  }
+
+  const threshold = parseFloat(env.ALERT_THRESHOLD_WATTS);
+  if (Number.isFinite(threshold) && data.watts > threshold) {
+    await tryNotify(
+      env.LINE_TOKEN,
+      `⚠️ 消費電力が高い状態です\n現在: ${data.watts} W (閾値: ${threshold} W)`,
+    );
   }
 }

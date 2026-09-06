@@ -57,7 +57,7 @@ energy-monitor/                  モノレポルート (Vite+)
 
 当初 n8n を検討したが以下の理由で不採用とした。
 
-- **通知**: Workers Cron 内で LINE Notify を直接呼び出せる
+- **通知**: Workers Cron 内で通知 API を直接呼び出せる（当時は LINE Notify を利用。同サービスは 2025-03-31 に終了済み）
 - **スケジュール実行**: Workers Cron と GitHub Actions で代替できる
 - **常時稼働**: n8n の自己ホストには Raspberry Pi 等が必要になりコストが増える
 

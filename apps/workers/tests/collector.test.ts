@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vite-plus/test";
-import { extractSmartMeterData } from "../src/collector";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
+import { collector, extractSmartMeterData } from "../src/collector";
+import type { Env } from "../src/index";
 import { unitFactor } from "@energy-monitor/types";
 import type { NatureRemoAppliance } from "@energy-monitor/types";
 
@@ -146,5 +147,130 @@ describe("unitFactor", () => {
 
   it("未定義コードは 0.1 を返す", () => {
     expect(unitFactor(255)).toBe(0.1);
+  });
+});
+
+// --- collector() 本体 ---
+
+/**
+ * D1 のモック。prepare() が SELECT と INSERT の両方で使われるため、
+ * first() と bind().run() の双方を備えたオブジェクトを返す。
+ */
+const makeMockDb = (prevCumRaw: number | null) => {
+  const run = vi.fn().mockResolvedValue({ success: true });
+  const bind = vi.fn().mockReturnValue({ run });
+  const first = vi.fn().mockResolvedValue(prevCumRaw === null ? null : { cum_raw: prevCumRaw });
+  const prepare = vi.fn().mockReturnValue({ bind, first });
+  return { db: { prepare } as unknown as D1Database, prepare, bind, run, first };
+};
+
+const makeCollectorEnv = (db: D1Database, overrides?: Partial<Env>): Env =>
+  ({
+    DB: db,
+    R2: {} as R2Bucket,
+    NATURE_TOKEN: "test-token",
+    LINE_TOKEN: "test-line-token",
+    COST_PER_KWH: "30",
+    ALERT_THRESHOLD_WATTS: "3000",
+    API_KEY: "",
+    ALLOWED_ORIGINS: "",
+    ...overrides,
+  }) as Env;
+
+/** cum_raw を指定した Nature Remo API レスポンスを組み立てる */
+const smartMeterResponse = (watts: number, cumRaw: number) =>
+  makeAppliance([
+    { epc: EPC_WATTS, val: String(watts) },
+    { epc: EPC_AMPERE, val: "35" },
+    { epc: EPC_CUM_FORWARD, val: String(cumRaw) },
+    { epc: EPC_COEFFICIENT, val: "1" },
+    { epc: EPC_UNIT, val: "1" },
+    { epc: EPC_DIGITS, val: "6" },
+  ]);
+
+/** fetch の第1引数から URL 文字列を取り出す */
+const urlOf = (input: RequestInfo | URL): string => {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+};
+
+/**
+ * fetch のモック。Nature Remo には成功を返し、LINE Notify には
+ * lineOk に応じて成功/失敗を返す。
+ */
+const stubFetch = (appliances: NatureRemoAppliance[], lineOk: boolean) => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+    const url = urlOf(input);
+    if (url.includes("api.nature.global")) {
+      return new Response(JSON.stringify(appliances), { status: 200 });
+    }
+    if (url.includes("notify-api.line.me")) {
+      return new Response("", { status: lineOk ? 200 : 401 });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+};
+
+const lineCalls = (fetchMock: ReturnType<typeof stubFetch>) =>
+  fetchMock.mock.calls.filter(([input]) => urlOf(input).includes("notify-api.line.me"));
+
+/** LINE Notify 呼び出しの n 番目のメッセージ本文をデコードして返す */
+const lineMessage = (fetchMock: ReturnType<typeof stubFetch>, index = 0): string => {
+  const body = lineCalls(fetchMock)[index]?.[1]?.body;
+  return typeof body === "string" ? decodeURIComponent(body) : "";
+};
+
+describe("collector", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("通知が失敗しても計測値の INSERT は実行される", async () => {
+    // オーバーフロー状態（prev 9999 > 現在 10）かつ LINE が 401 を返す。
+    // 通知を INSERT より先に await していると INSERT に到達せず、
+    // 以降 prev が更新されないまま毎分失敗し続けて収集が復旧しなくなる。
+    const { db, bind, run } = makeMockDb(9999);
+    const fetchMock = stubFetch(smartMeterResponse(500, 10), false);
+
+    await expect(collector(makeCollectorEnv(db))).resolves.toBeUndefined();
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(bind).toHaveBeenCalledWith(500, 3.5, 10, expect.any(Number));
+    expect(lineCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it("オーバーフロー検知時は通知を送り、かつ INSERT も実行する", async () => {
+    const { db, run } = makeMockDb(9999);
+    const fetchMock = stubFetch(smartMeterResponse(500, 10), true);
+
+    await collector(makeCollectorEnv(db));
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(lineMessage(fetchMock)).toContain("カウンターがリセット");
+  });
+
+  it("LINE_TOKEN が空なら通知せず INSERT のみ実行する", async () => {
+    const { db, run } = makeMockDb(9999);
+    const fetchMock = stubFetch(smartMeterResponse(9999, 10), true);
+
+    await collector(makeCollectorEnv(db, { LINE_TOKEN: "" }));
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(lineCalls(fetchMock)).toHaveLength(0);
+  });
+
+  it("閾値超過時は警告通知を送る", async () => {
+    const { db, run } = makeMockDb(10);
+    const fetchMock = stubFetch(smartMeterResponse(5000, 20), true);
+
+    await collector(makeCollectorEnv(db));
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(lineMessage(fetchMock)).toContain("消費電力が高い状態です");
   });
 });

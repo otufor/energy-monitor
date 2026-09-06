@@ -29,8 +29,10 @@ GitHub Actions (毎朝 6 時)
 - **リアルタイム監視** — 瞬時電力・積算電力量を毎分取得
 - **ダッシュボード** — 直近 60 分の電力グラフ・日次サマリー（消費 kWh・ピーク・電気代概算）
 - **日次レポート** — Jupyter Notebook で自動生成、Cloudflare Pages で公開
-- **アラート通知** — 閾値超過時に LINE Notify で通知
+- **アラート通知** — 閾値超過時に LINE Notify で通知（**現在停止中**: 後述）
 - **オーバーフロー検知** — 積算カウンタのリセットを自動検知・通知
+
+> **注意**: LINE Notify は 2025-03-31 でサービス終了しました。現状 `LINE_TOKEN` を設定しても通知は届きません（送信失敗はログに記録されるだけで、データ収集には影響しません）。通知が必要な場合は LINE Messaging API 等への移行が必要です。
 
 ## 技術スタック
 
@@ -229,15 +231,15 @@ vp run test -r
 
 ## 環境変数
 
-| 名前                     | 設定先             | 説明                                         |
-| ------------------------ | ------------------ | -------------------------------------------- |
-| `NATURE_TOKEN`           | wrangler secret    | Nature Remo API アクセストークン（必須）     |
-| `LINE_TOKEN`             | wrangler secret    | LINE Notify トークン（空の場合は通知しない） |
-| `API_KEY`                | wrangler secret    | 書き込み系 API と `/dev/collect` の認証キー  |
-| `COST_PER_KWH`           | wrangler.toml vars | 電気代単価（円/kWh）。デフォルト `30`        |
-| `ALERT_THRESHOLD_WATTS`  | wrangler.toml vars | アラート閾値（W）。デフォルト `3000`         |
-| `VITE_WORKERS_API_URL`   | .env.local         | Dashboard が参照する Workers URL             |
-| `MARIMO_WORKERS_API_URL` | notebooks/.env     | marimo notebook が参照する Workers URL       |
-| `MARIMO_API_KEY`         | notebooks/.env     | marimo notebook が使う API キー              |
+| 名前                     | 設定先             | 説明                                                           |
+| ------------------------ | ------------------ | -------------------------------------------------------------- |
+| `NATURE_TOKEN`           | wrangler secret    | Nature Remo API アクセストークン（必須）                       |
+| `LINE_TOKEN`             | wrangler secret    | LINE Notify トークン（サービス終了済み・空の場合は通知しない） |
+| `API_KEY`                | wrangler secret    | 書き込み系 API と `/dev/collect` の認証キー                    |
+| `COST_PER_KWH`           | wrangler.toml vars | 電気代単価（円/kWh）。デフォルト `30`                          |
+| `ALERT_THRESHOLD_WATTS`  | wrangler.toml vars | アラート閾値（W）。デフォルト `3000`                           |
+| `VITE_WORKERS_API_URL`   | .env.local         | Dashboard が参照する Workers URL                               |
+| `MARIMO_WORKERS_API_URL` | notebooks/.env     | marimo notebook が参照する Workers URL                         |
+| `MARIMO_API_KEY`         | notebooks/.env     | marimo notebook が使う API キー                                |
 
 センシティブな値は `apps/workers/.dev.vars`、Cloudflare Workers Secrets、GitHub Secrets に保存し、`.env` には公開して問題ない値だけを置く。
