@@ -16,15 +16,13 @@ catalog:
   recharts: ^3.8.0
   tailwindcss: ^4.2.2
   typescript: ^5
-  vite: npm:@voidzero-dev/vite-plus-core@latest
-  vite-plus: ^0.1.13
-  vitest: npm:@voidzero-dev/vite-plus-test@latest
-  wrangler: ^4.76.0
+  vite: npm:@voidzero-dev/vite-plus-core@0.3.0
+  vite-plus: ^0.3.0
+  wrangler: ^4.81.1
 
 catalogMode: prefer
 overrides:
   vite: "catalog:"
-  vitest: "catalog:"
 peerDependencyRules:
   allowAny:
     - vite
