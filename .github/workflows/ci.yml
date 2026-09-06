@@ -27,9 +27,6 @@ jobs:
       - name: Test (dashboard)
         run: vp run dashboard#test
 
-      - name: Test (utils)
-        run: vp run utils#test
-
       - name: Build (dashboard)
         run: vp run dashboard#build
 

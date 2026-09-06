@@ -215,9 +215,8 @@ vp run test -r
 ```
 
 ```
-✅ apps/workers    24 tests  (collector / API)
-✅ apps/dashboard   5 tests  (PowerChart / DailySummary)
-✅ packages/utils   1 test
+✅ apps/workers    66 tests  (collector / API / export)
+✅ apps/dashboard   9 tests  (PowerChart / DailySummary)
 ```
 
 ## ドキュメント
