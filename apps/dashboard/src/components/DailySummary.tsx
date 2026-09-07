@@ -1,8 +1,8 @@
-import { format } from "date-fns";
+import { todayJstDateString } from "@energy-monitor/types";
 import { useDailySummary } from "../hooks/usePowerData";
 
 export const DailySummary = () => {
-  const today = format(new Date(), "yyyy-MM-dd");
+  const today = todayJstDateString();
   const { data } = useDailySummary(today);
 
   // Tailwind は静的解析でクラス名を収集するため、`bg-${color}-50` のように

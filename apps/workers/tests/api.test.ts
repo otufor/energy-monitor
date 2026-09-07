@@ -166,56 +166,70 @@ describe("POST /api/export/daily", () => {
 describe("GET /api/summary/:date", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("日次サマリーを返す", async () => {
-    const mockRow = {
-      date: "2025-01-01",
-      total_kwh: 12.5,
-      peak_watts: 2200,
-      peak_time: "2025-01-01 18:30:00",
-      avg_watts: 520,
-    };
+  const stubLogs = (rows: unknown[]) => {
     mockD1.prepare.mockReturnValue({
       bind: vi.fn().mockReturnValue({
-        first: vi.fn().mockResolvedValue(mockRow),
+        all: vi.fn().mockResolvedValue({ results: rows }),
       }),
     });
+  };
+
+  it("日次サマリーを返す", async () => {
+    stubLogs([
+      { ts: "2025-01-01 00:01:00", watts: 800, ampere: 3.5, cum_raw: 1000, cum_kwh: 100 },
+      { ts: "2025-01-01 18:30:00", watts: 2200, ampere: 10, cum_raw: 1125, cum_kwh: 112.5 },
+    ]);
 
     const res = await makeApp(makeEnv())("/api/summary/2025-01-01");
     expect(res.status).toBe(200);
 
-    const json = (await res.json()) as Record<string, number>;
+    const json = (await res.json()) as Record<string, number | string>;
     expect(json.total_kwh).toBe(12.5);
     expect(json.cost_yen).toBe(375); // 12.5 * 30
     expect(json.peak_watts).toBe(2200);
+    expect(json.peak_time).toBe("2025-01-01 18:30:00");
   });
 
   it("データなしは 404 を返す", async () => {
-    mockD1.prepare.mockReturnValue({
-      bind: vi.fn().mockReturnValue({
-        first: vi.fn().mockResolvedValue(null),
-      }),
-    });
+    stubLogs([]);
 
     const res = await makeApp(makeEnv())("/api/summary/2025-01-01");
     expect(res.status).toBe(404);
   });
 
   it("COST_PER_KWH 設定が電気代計算に反映される", async () => {
-    mockD1.prepare.mockReturnValue({
-      bind: vi.fn().mockReturnValue({
-        first: vi.fn().mockResolvedValue({
-          date: "2025-01-01",
-          total_kwh: 10,
-          peak_watts: 1000,
-          peak_time: "2025-01-01 12:00:00",
-          avg_watts: 400,
-        }),
-      }),
-    });
+    stubLogs([
+      { ts: "2025-01-01 12:00:00", watts: 1000, ampere: 4, cum_raw: 100, cum_kwh: 10 },
+      { ts: "2025-01-01 18:00:00", watts: 1000, ampere: 4, cum_raw: 200, cum_kwh: 20 },
+    ]);
 
     const res = await makeApp(makeEnv({ COST_PER_KWH: "40" }))("/api/summary/2025-01-01");
     const json = (await res.json()) as Record<string, number>;
     expect(json.cost_yen).toBe(400); // 10 * 40
+  });
+
+  it("wrap した日の total_kwh は一周分を含める", async () => {
+    stubLogs([
+      { ts: "2025-01-01 10:00:00", watts: 800, ampere: 3, cum_raw: 999_990, cum_kwh: 99_999 },
+      { ts: "2025-01-01 10:01:00", watts: 900, ampere: 4, cum_raw: 10, cum_kwh: 1 },
+    ]);
+
+    const res = await makeApp(makeEnv())("/api/summary/2025-01-01");
+    const json = (await res.json()) as Record<string, number>;
+    expect(json.total_kwh).toBe(2);
+  });
+});
+
+describe("GET /api/config", () => {
+  it("ALERT_THRESHOLD_WATTS を返す", async () => {
+    const res = await makeApp(makeEnv({ ALERT_THRESHOLD_WATTS: "2500" }))("/api/config");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ alert_threshold_watts: 2500 });
+  });
+
+  it("未設定なら 3000", async () => {
+    const res = await makeApp(makeEnv({ ALERT_THRESHOLD_WATTS: "" }))("/api/config");
+    expect(await res.json()).toEqual({ alert_threshold_watts: 3000 });
   });
 });
 
@@ -262,12 +276,11 @@ describe("API auth", () => {
   it("GET API は API キーなしで利用できる", async () => {
     mockD1.prepare.mockReturnValue({
       bind: vi.fn().mockReturnValue({
-        first: vi.fn().mockResolvedValue({
-          date: "2025-01-01",
-          total_kwh: 10,
-          peak_watts: 1000,
-          peak_time: "2025-01-01 12:00:00",
-          avg_watts: 400,
+        all: vi.fn().mockResolvedValue({
+          results: [
+            { ts: "2025-01-01 12:00:00", watts: 1000, ampere: 4, cum_raw: 100, cum_kwh: 10 },
+            { ts: "2025-01-01 13:00:00", watts: 1000, ampere: 4, cum_raw: 200, cum_kwh: 20 },
+          ],
         }),
       }),
     });

@@ -10,6 +10,7 @@ import { mockPowerLogs } from "../../test/mocks";
 vi.mock("../../hooks/usePowerData", () => ({
   useRecentPower: vi.fn(),
   usePowerRange: vi.fn(),
+  useMonitorConfig: vi.fn(),
 }));
 
 // Recharts は jsdom で SVG を描画できないためモック
@@ -29,7 +30,7 @@ vi.mock("recharts", () => ({
   usePlotArea: () => undefined,
 }));
 
-import { useRecentPower, usePowerRange } from "../../hooks/usePowerData";
+import { useRecentPower, usePowerRange, useMonitorConfig } from "../../hooks/usePowerData";
 
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
@@ -43,6 +44,9 @@ describe("PowerChart", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(usePowerRange).mockReturnValue(idleRange);
+    vi.mocked(useMonitorConfig).mockReturnValue({
+      data: { alert_threshold_watts: 3000 },
+    } as ReturnType<typeof useMonitorConfig>);
   });
 
   it("ローディング中はスケルトンを表示する", () => {

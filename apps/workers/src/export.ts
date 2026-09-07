@@ -1,16 +1,6 @@
-import type { Env } from "./index";
 import type { PowerLog } from "@energy-monitor/types";
-
-/** D1 の ts は UTC で保存されるため、JST に直してから日付を取り出す */
-export const toJstDateString = (d: Date): string =>
-  new Date(d.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-/**
- * 直前に終了した JST の日付を返す。
- * JST 0 時台に走る cron から「昨日ぶん」を指すために使う。
- */
-export const previousJstDate = (now: Date): string =>
-  toJstDateString(new Date(now.getTime() - 24 * 60 * 60 * 1000));
+import { SQL_JST_DAY } from "@energy-monitor/types";
+import type { ExportEnv } from "./env";
 
 export class R2NotConfiguredError extends Error {
   constructor() {
@@ -24,10 +14,10 @@ export class R2NotConfiguredError extends Error {
  *
  * HTTP ハンドラと Cron の双方から呼ぶため、ここには HTTP 固有の処理を置かない。
  */
-export async function exportDailyCsv(env: Env, date: string): Promise<{ rows: number }> {
+export async function exportDailyCsv(env: ExportEnv, date: string): Promise<{ rows: number }> {
   const { results } = await env.DB.prepare(
     `SELECT ts, watts, ampere, cum_raw, cum_kwh FROM power_log
-     WHERE date(ts, '+9 hours') = ? ORDER BY ts ASC`,
+     WHERE ${SQL_JST_DAY} = ? ORDER BY ts ASC`,
   )
     .bind(date)
     .all<PowerLog>();

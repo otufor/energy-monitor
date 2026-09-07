@@ -1,4 +1,4 @@
-import type { Env } from "../src/index";
+import type { Env } from "../src/env";
 
 /**
  * テスト用の Env を組み立てる。

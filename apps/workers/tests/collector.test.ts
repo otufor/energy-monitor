@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
-import { classifyCumDecrease, collector, extractSmartMeterData } from "../src/collector";
+import { collector, extractSmartMeterData } from "../src/collector";
 import type { Env } from "../src/index";
 import { makeEnv as makeBaseEnv } from "./helpers";
 import { unitFactor } from "@energy-monitor/types";
@@ -298,21 +298,5 @@ describe("collector", () => {
 
     expect(run).toHaveBeenCalledTimes(1);
     expect(lineMessage(fetchMock)).toContain("消費電力が高い状態です");
-  });
-});
-
-describe("classifyCumDecrease", () => {
-  const MAX = 999999; // 6 桁
-  const boundary = MAX * 0.9; // 899999.1
-
-  it.each([
-    ["直前データなし", null, 10, "none"],
-    ["増加している", 100, 200, "none"],
-    ["同値", 100, 100, "none"],
-    ["上限の 90% 丁度からの減少は一周", Math.ceil(boundary), 10, "wrap"],
-    ["上限の 90% 未満からの減少は異常", Math.floor(boundary) - 1, 10, "anomaly"],
-    ["ごく小さい値からの減少は異常", 9999, 10, "anomaly"],
-  ] as const)("%s", (_label, prev, current, expected) => {
-    expect(classifyCumDecrease(prev, current, MAX)).toBe(expected);
   });
 });

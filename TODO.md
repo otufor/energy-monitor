@@ -8,23 +8,17 @@
 
 ## 優先度: 中
 
-- [ ] **PowerChart: ChartBody の状態管理をリファクタ**
-  - 13個のプロパティをバケツリレーしている `ChartBodyProps` を整理
-  - `isDragging` / `thresholdDragging` 系を `useChartInteraction()` カスタムフックに抽出
-
 - [ ] **DailySummary: 過去日比較機能**
   - 前日比の差分表示（`+300W`, `-2kWh` 等）
   - 週次グラフ（棒グラフで7日分の kWh 比較）
 
-- [ ] **閾値の同期**
-  - UI 側の閾値（localStorage）と Workers 側のアラート閾値が別管理
-  - `GET/PUT /api/config/threshold` エンドポイントを追加してサーバー側と同期
+- [x] **閾値の同期**
+  - `GET /api/config` が `ALERT_THRESHOLD_WATTS` を返し、チャートと notebook が同じ値を読む
 
 ## 優先度: 低
 
-- [ ] **テスト: カバレッジ拡充**
-  - `usePowerData.test.ts` で React Query の動作確認
-  - `usePowerData.test.ts` で React Query の動作確認
+- [x] **テスト: 期間消費電力量と時間窓**
+  - `periodConsumptionKwh` / `chartWindow` を interface 経由で検証
 
 - [ ] **PowerChart: isError 表示の改善**
   - `isError || !data` でエラーと空データを区別できていない

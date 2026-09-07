@@ -1,11 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
-import {
-  exportDailyCsv,
-  previousJstDate,
-  toJstDateString,
-  R2NotConfiguredError,
-} from "../src/export";
-import { DAILY_EXPORT_CRON, runScheduled } from "../src/index";
+import { exportDailyCsv, R2NotConfiguredError } from "../src/export";
+import { DAILY_EXPORT_CRON } from "../src/cron";
+import { runScheduled } from "../src/index";
 import type { Env } from "../src/index";
 import { makeEnv as makeBaseEnv } from "./helpers";
 
@@ -23,21 +19,6 @@ const makeR2 = () => {
   const put = vi.fn().mockResolvedValue(undefined);
   return { r2: { put } as unknown as R2Bucket, put };
 };
-
-describe("toJstDateString / previousJstDate", () => {
-  it.each([
-    ["UTC 深夜は JST では翌日", "2025-01-01T15:30:00Z", "2025-01-02"],
-    ["UTC 昼は JST でも同日", "2025-01-01T03:00:00Z", "2025-01-01"],
-    ["JST 日付境界の直前", "2025-01-01T14:59:59Z", "2025-01-01"],
-  ])("%s", (_label, iso, expected) => {
-    expect(toJstDateString(new Date(iso))).toBe(expected);
-  });
-
-  it("JST 0:30 に走ったとき、直前に終了した JST の日付を返す", () => {
-    // UTC 2025-01-02 15:30 = JST 2025-01-03 00:30。終わったばかりの日は 01-02
-    expect(previousJstDate(new Date("2025-01-02T15:30:00Z"))).toBe("2025-01-02");
-  });
-});
 
 describe("exportDailyCsv", () => {
   beforeEach(() => vi.clearAllMocks());

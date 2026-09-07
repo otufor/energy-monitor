@@ -1,6 +1,6 @@
-import type { Env } from "./index";
 import type { NatureRemoAppliance } from "@energy-monitor/types";
-import { unitFactor } from "@energy-monitor/types";
+import { classifyCumDecrease, parseAlertThreshold, unitFactor } from "@energy-monitor/types";
+import type { CollectorEnv } from "./env";
 
 // ECHONET Lite プロパティコード
 const EPC_WATTS = 0xe7; // 231: 瞬時電力計測値 (W)
@@ -80,32 +80,6 @@ async function tryNotify(token: string, message: string) {
 }
 
 /**
- * 積算値が maxCount のどれだけ近くまで来ていたら「一周した」とみなすかの比率。
- * 有効桁数いっぱいまで進んでいた場合のみ真の巻き戻りと判定する。
- */
-const WRAP_THRESHOLD_RATIO = 0.9;
-
-/** 積算値の減少をどう解釈したか */
-type CumDecrease = "none" | "wrap" | "anomaly";
-
-/**
- * 直前の積算値からの減少を分類する。
- *
- * 単に「減った」だけでは、有効桁数を使い切った正常な一周と、
- * メーター交換やデータ異常による減少とを区別できない。
- * EPC 0xD7（有効桁数）から導いた maxCount を使い、
- * 直前値が上限付近まで来ていた場合のみ巻き戻りとみなす。
- */
-export function classifyCumDecrease(
-  prevCumRaw: number | null,
-  currentCumRaw: number,
-  maxCount: number,
-): CumDecrease {
-  if (prevCumRaw === null || prevCumRaw <= currentCumRaw) return "none";
-  return prevCumRaw >= maxCount * WRAP_THRESHOLD_RATIO ? "wrap" : "anomaly";
-}
-
-/**
  * Nature Remo からデータを収集して D1 に記録するメインコレクター。
  * 積算電力量のオーバーフロー検知と閾値超過アラートも行う。
  *
@@ -113,7 +87,7 @@ export function classifyCumDecrease(
  * オーバーフロー直後の cum_raw が DB に残り続け、以降毎分同じ経路で
  * 失敗して収集が二度と復旧しなくなるため。
  */
-export async function collector(env: Env) {
+export async function collector(env: CollectorEnv) {
   const appliances = await fetchNatureRemo(env.NATURE_TOKEN);
   const data = extractSmartMeterData(appliances);
   if (!data) return;
@@ -148,8 +122,8 @@ export async function collector(env: Env) {
     );
   }
 
-  const threshold = parseFloat(env.ALERT_THRESHOLD_WATTS);
-  if (Number.isFinite(threshold) && data.watts > threshold) {
+  const threshold = parseAlertThreshold(env.ALERT_THRESHOLD_WATTS);
+  if (threshold !== null && data.watts > threshold) {
     await tryNotify(
       env.LINE_TOKEN,
       `⚠️ 消費電力が高い状態です\n現在: ${data.watts} W (閾値: ${threshold} W)`,

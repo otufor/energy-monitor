@@ -18,6 +18,9 @@ jobs:
       - name: Format / lint / typecheck
         run: vp check
 
+      - name: Test (types)
+        run: vp run @energy-monitor/types#test
+
       - name: Test (workers)
         run: vp run workers#test
 

@@ -33,7 +33,7 @@ energy-monitor/                  モノレポルート (Vite+)
 │   ├── dashboard/               React + Recharts + TanStack Query
 │   └── workers/                 Cloudflare Workers (Hono)
 ├── packages/
-│   └── types/                   共通型定義・ユーティリティ
+│   └── types/                   共通型・期間消費電力量・JST day・高負荷閾値
 ├── notebooks/                   Jupyter 解析ノートブック
 ├── scripts/                     CI/CD ヘルパースクリプト
 └── .github/workflows/           GitHub Actions

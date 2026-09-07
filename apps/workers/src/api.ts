@@ -1,7 +1,13 @@
 import { Hono } from "hono";
-import type { Env } from "./index";
-import type { PowerLog, DailySummary } from "@energy-monitor/types";
+import {
+  dailySummaryFromLogs,
+  DEFAULT_ALERT_THRESHOLD_WATTS,
+  parseAlertThreshold,
+  SQL_JST_DAY,
+  type PowerLog,
+} from "@energy-monitor/types";
 import { exportDailyCsv, R2NotConfiguredError } from "./export";
+import type { Env } from "./env";
 
 export const powerRouter = new Hono<{ Bindings: Env }>();
 
@@ -136,30 +142,29 @@ powerRouter.get("/power/range", async (c) => {
   return c.json(results);
 });
 
-// 日次サマリー
+// 日次サマリー。total_kwh は wrap 込みの期間消費電力量。
 powerRouter.get("/summary/:date", async (c) => {
   const date = c.req.param("date");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return c.json({ error: "date must be in YYYY-MM-DD format" }, 400);
   }
-  const row = await c.env.DB.prepare(
-    `SELECT
-       ? AS date,
-       ROUND(COALESCE(MAX(cum_kwh) - MIN(cum_kwh), 0), 3)      AS total_kwh,
-       MAX(watts)                                              AS peak_watts,
-       (SELECT ts FROM power_log
-        WHERE date(ts, '+9 hours') = ? ORDER BY watts DESC LIMIT 1) AS peak_time,
-       ROUND(AVG(watts), 1)                                    AS avg_watts
-     FROM power_log
-     WHERE date(ts, '+9 hours') = ?`,
+  const { results } = await c.env.DB.prepare(
+    `SELECT ts, watts, ampere, cum_raw, cum_kwh FROM power_log
+     WHERE ${SQL_JST_DAY} = ? ORDER BY ts ASC`,
   )
-    .bind(date, date, date)
-    .first<Omit<DailySummary, "cost_yen">>();
-
-  if (!row) return c.json({ error: "No data" }, 404);
+    .bind(date)
+    .all<PowerLog>();
 
   const costPerKwh = parseFloat(c.env.COST_PER_KWH);
-  return c.json({ ...row, cost_yen: Math.round(row.total_kwh * costPerKwh) });
+  const summary = dailySummaryFromLogs(date, results, Number.isFinite(costPerKwh) ? costPerKwh : 0);
+  if (!summary) return c.json({ error: "No data" }, 404);
+  return c.json(summary);
+});
+
+// 高負荷閾値。チャートと notebook が collector と同じ値を読む。
+powerRouter.get("/config", (c) => {
+  const watts = parseAlertThreshold(c.env.ALERT_THRESHOLD_WATTS) ?? DEFAULT_ALERT_THRESHOLD_WATTS;
+  return c.json({ alert_threshold_watts: watts });
 });
 
 // 日次 CSV → R2 へ保存

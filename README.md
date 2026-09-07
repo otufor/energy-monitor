@@ -67,7 +67,7 @@ energy-monitor/
 │           ├── index.ts                エントリポイント
 │           └── schema.sql              D1 テーブル定義
 ├── packages/
-│   └── types/                   共通型定義・unitFactor ユーティリティ
+│   └── types/                   共通型・期間消費電力量・JST day・高負荷閾値
 ├── notebooks/                   Jupyter 解析ノートブック
 ├── scripts/
 │   └── upload_r2.py             R2 アップロードスクリプト

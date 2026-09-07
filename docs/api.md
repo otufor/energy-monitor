@@ -140,7 +140,7 @@ curl "https://.../api/power/range?from=2025-01-01T00:00:00Z&to=2025-01-02T00:00:
 | フィールド   | 型     | 説明                                            |
 | ------------ | ------ | ----------------------------------------------- |
 | `date`       | string | 対象日                                          |
-| `total_kwh`  | number | 消費電力量 (kWh)。`MAX(cum_kwh) - MIN(cum_kwh)` |
+| `total_kwh`  | number | 期間消費電力量 (kWh)。wrap を含む積算差分の合計 |
 | `peak_watts` | number | ピーク電力 (W)                                  |
 | `peak_time`  | string | ピーク発生時刻                                  |
 | `avg_watts`  | number | 平均電力 (W)                                    |
@@ -157,6 +157,20 @@ curl "https://.../api/power/range?from=2025-01-01T00:00:00Z&to=2025-01-02T00:00:
 ```bash
 curl https://.../api/summary/2025-01-01
 ```
+
+---
+
+## GET `/api/config`
+
+collector と同じ高負荷閾値を返す。ダッシュボードと notebook がここを読む。
+
+### レスポンス
+
+```json
+{ "alert_threshold_watts": 3000 }
+```
+
+`ALERT_THRESHOLD_WATTS` が未設定・非数のときは `3000`。
 
 ---
 
