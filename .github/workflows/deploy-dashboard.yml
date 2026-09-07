@@ -14,10 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1
-        with:
-          cache: true
-          node-version: 22
+        uses: ./.github/actions/setup-vp
       - name: Format / lint / typecheck
         run: vp check
 
