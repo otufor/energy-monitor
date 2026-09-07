@@ -57,6 +57,7 @@ describe("PowerChart", () => {
 
     const { container } = render(<PowerChart />, { wrapper });
     expect(container.querySelector(".animate-pulse")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1ヶ月" })).toBeInTheDocument();
   });
 
   it("データがある場合はグラフを表示する", () => {
@@ -71,6 +72,17 @@ describe("PowerChart", () => {
     expect(screen.getByTestId("area-chart")).toBeInTheDocument();
   });
 
+  it("データが空なら期間内に計測がない旨を表示する", () => {
+    vi.mocked(useRecentPower).mockReturnValue({
+      data: [],
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useRecentPower>);
+
+    render(<PowerChart />, { wrapper });
+    expect(screen.getByText("この期間の計測データがありません")).toBeInTheDocument();
+  });
+
   it("期間ボタンで表示期間を切り替えられる", async () => {
     vi.mocked(useRecentPower).mockReturnValue({
       data: mockPowerLogs,
@@ -81,6 +93,12 @@ describe("PowerChart", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "3時間" }));
     expect(screen.getByText("瞬時電力（直近3時間）")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "1週間" }));
+    expect(screen.getByText("瞬時電力（直近1週間）")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "1ヶ月" }));
+    expect(screen.getByText("瞬時電力（直近1ヶ月）")).toBeInTheDocument();
   });
 
   it("自動更新チェックボックスはデフォルトで OFF である", () => {
@@ -107,7 +125,7 @@ describe("PowerChart", () => {
     await userEvent.click(checkbox);
 
     expect(checkbox).toBeChecked();
-    expect(vi.mocked(useRecentPower)).toHaveBeenCalledWith(expect.any(Number), true);
+    expect(vi.mocked(useRecentPower)).toHaveBeenCalledWith(expect.any(Number), true, true);
   });
 
   it("「← 前」ボタンで過去へ移動し「現在」ボタンが有効になる", async () => {
@@ -129,5 +147,11 @@ describe("PowerChart", () => {
     await userEvent.click(screen.getByRole("button", { name: "← 前" }));
 
     expect(nowBtn).not.toBeDisabled();
+    expect(vi.mocked(useRecentPower)).toHaveBeenCalledWith(expect.any(Number), false, false);
+    expect(vi.mocked(usePowerRange)).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      true,
+    );
   });
 });

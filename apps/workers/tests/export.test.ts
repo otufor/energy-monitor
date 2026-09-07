@@ -33,7 +33,7 @@ describe("exportDailyCsv", () => {
     const result = await exportDailyCsv(makeEnv({ DB: db, R2: r2 }), "2025-01-01");
 
     expect(result.rows).toBe(2);
-    expect(bind).toHaveBeenCalledWith("2025-01-01");
+    expect(bind).toHaveBeenCalledWith("2024-12-31 15:00:00", "2025-01-01 15:00:00");
     expect(put).toHaveBeenCalledTimes(1);
 
     const [key, body] = put.mock.calls[0];

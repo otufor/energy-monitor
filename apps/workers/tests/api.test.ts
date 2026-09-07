@@ -1,6 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { Hono } from "hono";
-import { powerRouter } from "../src/api";
+import { powerRouter, resolveBucket } from "../src/api";
 import { createApp, type Env } from "../src/index";
 import { makeEnv as makeBaseEnv } from "./helpers";
 
@@ -58,7 +58,7 @@ describe("GET /api/power/recent", () => {
     expect(res.status).toBe(200);
 
     const bindArg = mockD1.prepare().bind.mock.calls[0][0];
-    expect(bindArg).toBe(-60);
+    expect(bindArg).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   });
 });
 
@@ -68,7 +68,7 @@ describe("GET /api/power/recent バリデーション", () => {
   it.each([
     [0, "最小値未満"],
     [-1, "負の値"],
-    [10081, "最大値超過"],
+    [43201, "最大値超過"],
   ])("minutes=%i (%s) は 400 を返す", async (minutes) => {
     const res = await makeApp(makeEnv())(`/api/power/recent?minutes=${minutes}`);
     expect(res.status).toBe(400);
@@ -301,7 +301,12 @@ describe("API auth", () => {
 });
 
 describe("間引き (resolution)", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2025-01-01T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
 
   /** prepare に渡された SQL を返す */
   const sqlOf = () => String(mockD1.prepare.mock.calls[0][0]);
@@ -330,8 +335,8 @@ describe("間引き (resolution)", () => {
 
   it("長い期間はバケット集約して点数を抑える", async () => {
     stubRows();
-    // 90 日 = 7,776,000 秒。3600 秒だと 2160 点で MAX_POINTS(2000) を超えるため
-    // 次の 10800 秒（3 時間）が選ばれる
+    // 90 日 = 7,776,000 秒。1 日超はチャート上限 720 点。
+    // 3600 秒だと 2160 点なので 10800 秒（3 時間）が選ばれる
     const res = await makeApp(makeEnv())(
       "/api/power/range?from=2025-01-01T00:00:00Z&to=2025-04-01T00:00:00Z",
     );
@@ -371,7 +376,27 @@ describe("間引き (resolution)", () => {
 
     expect(res.status).toBe(200);
     expect(sqlOf()).toContain("GROUP BY");
-    expect(bindArgs()).toEqual([900, 900, -10080, 900]);
+    expect(bindArgs()).toEqual([900, 900, "2024-12-25 12:00:00", 900]);
+  });
+
+  it("recent の 1 ヶ月は 1 時間バケットで集約する", async () => {
+    stubRows();
+    // 30 日 = 2,592,000 秒。チャート上限 720 点なら 3600 秒 = 720 点
+    const res = await makeApp(makeEnv())("/api/power/recent?minutes=43200");
+
+    expect(res.status).toBe(200);
+    expect(sqlOf()).toContain("GROUP BY");
+    expect(bindArgs()).toEqual([3600, 3600, "2024-12-02 12:00:00", 3600]);
+  });
+
+  it("点数が上限を超える明示 resolution は自動粒度へ落とす", async () => {
+    stubRows();
+    // 30 日を 1 分粒度にすると 43200 点。MAX_POINTS(2000) 超なので 1800 秒へ
+    const res = await makeApp(makeEnv())("/api/power/recent?minutes=43200&resolution=60");
+
+    expect(res.status).toBe(200);
+    expect(sqlOf()).toContain("GROUP BY");
+    expect(bindArgs()[0]).toBe(1800);
   });
 
   it("recent の既定 60 分は生データのまま", async () => {
@@ -380,6 +405,28 @@ describe("間引き (resolution)", () => {
 
     expect(res.status).toBe(200);
     expect(sqlOf()).not.toContain("GROUP BY");
-    expect(bindArgs()).toEqual([-60]);
+    expect(bindArgs()).toEqual(["2025-01-01 11:00:00"]);
+  });
+});
+
+describe("resolveBucket", () => {
+  it("24 時間は 1 分粒度のまま", () => {
+    expect(resolveBucket(86_400, null)).toBe(60);
+  });
+
+  it("1 週間は 15 分粒度", () => {
+    expect(resolveBucket(7 * 86_400, null)).toBe(900);
+  });
+
+  it("1 ヶ月は 1 時間粒度", () => {
+    expect(resolveBucket(30 * 86_400, null)).toBe(3600);
+  });
+
+  it("MAX_POINTS 以内の明示 resolution はそのまま使う", () => {
+    expect(resolveBucket(30 * 86_400, 1800)).toBe(1800);
+  });
+
+  it("MAX_POINTS を超える明示 resolution は落とす", () => {
+    expect(resolveBucket(30 * 86_400, 60)).toBe(1800);
   });
 });

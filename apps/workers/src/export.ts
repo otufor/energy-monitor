@@ -1,5 +1,5 @@
-import type { PowerLog } from "@energy-monitor/types";
-import { SQL_JST_DAY } from "@energy-monitor/types";
+import { jstDayUtcBounds, type PowerLog } from "@energy-monitor/types";
+import { withD1Retry } from "./d1";
 import type { ExportEnv } from "./env";
 
 export class R2NotConfiguredError extends Error {
@@ -15,12 +15,15 @@ export class R2NotConfiguredError extends Error {
  * HTTP ハンドラと Cron の双方から呼ぶため、ここには HTTP 固有の処理を置かない。
  */
 export async function exportDailyCsv(env: ExportEnv, date: string): Promise<{ rows: number }> {
-  const { results } = await env.DB.prepare(
-    `SELECT ts, watts, ampere, cum_raw, cum_kwh FROM power_log
-     WHERE ${SQL_JST_DAY} = ? ORDER BY ts ASC`,
-  )
-    .bind(date)
-    .all<PowerLog>();
+  const { fromUtc, toUtc } = jstDayUtcBounds(date);
+  const { results } = await withD1Retry(() =>
+    env.DB.prepare(
+      `SELECT ts, watts, ampere, cum_raw, cum_kwh FROM power_log
+     WHERE ts >= ? AND ts < ? ORDER BY ts ASC`,
+    )
+      .bind(fromUtc, toUtc)
+      .all<PowerLog>(),
+  );
 
   const csv = [
     "ts,watts,ampere,cum_raw,cum_kwh",

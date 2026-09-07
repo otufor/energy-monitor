@@ -1,5 +1,6 @@
 import type { NatureRemoAppliance } from "@energy-monitor/types";
 import { classifyCumDecrease, parseAlertThreshold, unitFactor } from "@energy-monitor/types";
+import { withD1Retry } from "./d1";
 import type { CollectorEnv } from "./env";
 
 // ECHONET Lite プロパティコード
@@ -93,19 +94,23 @@ export async function collector(env: CollectorEnv) {
   if (!data) return;
 
   // 直前の cum_raw を取得してオーバーフロー検知
-  const prev = await env.DB.prepare(
-    "SELECT cum_raw FROM power_log ORDER BY ts DESC LIMIT 1",
-  ).first<{ cum_raw: number }>();
+  const prev = await withD1Retry(() =>
+    env.DB.prepare("SELECT cum_raw FROM power_log ORDER BY ts DESC LIMIT 1").first<{
+      cum_raw: number;
+    }>(),
+  );
 
   // 積算値の減少をどう解釈するかは INSERT 前に確定させる
   const decrease = classifyCumDecrease(prev?.cum_raw ?? null, data.cum_raw, data.maxCount);
 
-  await env.DB.prepare(
-    `INSERT INTO power_log (ts, watts, ampere, cum_raw, cum_kwh)
+  await withD1Retry(() =>
+    env.DB.prepare(
+      `INSERT INTO power_log (ts, watts, ampere, cum_raw, cum_kwh)
      VALUES (datetime('now'), ?, ?, ?, ?)`,
-  )
-    .bind(data.watts, data.ampere, data.cum_raw, data.cum_kwh)
-    .run();
+    )
+      .bind(data.watts, data.ampere, data.cum_raw, data.cum_kwh)
+      .run(),
+  );
 
   if (!env.LINE_TOKEN) return;
 

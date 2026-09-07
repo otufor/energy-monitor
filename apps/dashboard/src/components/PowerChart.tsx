@@ -59,7 +59,7 @@ export const PowerChart = () => {
     data: recentData,
     isLoading: recentLoading,
     isError: recentError,
-  } = useRecentPower(chartWin.periodMinutes, autoRefresh && live);
+  } = useRecentPower(chartWin.periodMinutes, autoRefresh && live, live);
   const {
     data: rangeData,
     isLoading: rangeLoading,
@@ -71,16 +71,14 @@ export const PowerChart = () => {
   const isError = live ? recentError : rangeError;
 
   const title = useMemo(() => chartTitle(chartWin), [chartWin]);
-
-  if (isLoading) {
-    return <div className="animate-pulse h-64 bg-gray-100 rounded-xl" />;
-  }
-
-  const chartData = (data ?? []).map((d: PowerLog) => ({
-    ...d,
-    tsMs: new Date(d.ts.replace(" ", "T") + "Z").getTime(),
-    wattsPlot: peakWatts(d),
-  }));
+  const chartData = useMemo(
+    () =>
+      (data ?? []).map((d: PowerLog) => ({
+        tsMs: new Date(d.ts.replace(" ", "T") + "Z").getTime(),
+        wattsPlot: peakWatts(d),
+      })),
+    [data],
+  );
 
   return (
     <div className="bg-white rounded-xl p-4 shadow">
@@ -159,9 +157,15 @@ export const PowerChart = () => {
         ))}
       </div>
 
-      {isError || !data ? (
+      {isLoading ? (
+        <div className="animate-pulse h-64 bg-gray-100 rounded-xl" />
+      ) : isError || !data ? (
         <div className="h-64 flex items-center justify-center text-gray-400 text-sm">
           データを取得できませんでした
+        </div>
+      ) : data.length === 0 ? (
+        <div className="h-64 flex items-center justify-center text-gray-400 text-sm">
+          この期間の計測データがありません
         </div>
       ) : (
         <ChartBody
@@ -191,9 +195,7 @@ export const PowerChart = () => {
 
 type ChartPoint = {
   tsMs: number;
-  watts: number;
   wattsPlot: number;
-  [key: string]: unknown;
 };
 
 type ChartBodyProps = {
@@ -353,7 +355,10 @@ const ChartBody = ({
             scale="time"
             domain={xDomain}
             tickFormatter={(v) =>
-              format(new Date(v as number), periodMinutes >= 1440 ? "MM/dd HH:mm" : "HH:mm")
+              format(
+                new Date(v as number),
+                periodMinutes >= 10_080 ? "MM/dd" : periodMinutes >= 1440 ? "MM/dd HH:mm" : "HH:mm",
+              )
             }
             tick={{ fontSize: 12 }}
           />
@@ -371,6 +376,8 @@ const ChartBody = ({
             fill="#e74c3c"
             fillOpacity={0.15}
             strokeWidth={1.5}
+            dot={false}
+            isAnimationActive={false}
           />
           <ThresholdLineInner
             threshold={threshold}

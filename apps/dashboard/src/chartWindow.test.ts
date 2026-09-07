@@ -49,6 +49,11 @@ describe("chartWindow", () => {
     expect(chartTitle(w)).toBe("瞬時電力（直近3時間）");
   });
 
+  it("1週間・1ヶ月のタイトルを出せる", () => {
+    expect(chartTitle(createChartWindow(10_080))).toBe("瞬時電力（直近1週間）");
+    expect(chartTitle(createChartWindow(43_200))).toBe("瞬時電力（直近1ヶ月）");
+  });
+
   it("clearFree はアンカーを残す", () => {
     const anchored = goBack(createChartWindow(60), NOW);
     const freed = commitRange(anchored, [NOW - 2000, NOW - 1000]);

@@ -2,17 +2,29 @@ import { Hono } from "hono";
 import {
   dailySummaryFromLogs,
   DEFAULT_ALERT_THRESHOLD_WATTS,
+  jstDayUtcBounds,
   parseAlertThreshold,
-  SQL_JST_DAY,
   type PowerLog,
 } from "@energy-monitor/types";
+import { withD1Retry } from "./d1";
 import { exportDailyCsv, R2NotConfiguredError } from "./export";
 import type { Env } from "./env";
 
 export const powerRouter = new Hono<{ Bindings: Env }>();
 
-/** 1 レスポンスで返す最大データ点数 */
+/** 1 レスポンスで返す最大データ点数（明示 resolution の上限） */
 const MAX_POINTS = 2000;
+
+/**
+ * チャート自動粒度の目標点数。幅 ~800px の Area ではこれ以上増やしても
+ * 見た目は変わらず、SVG path が重くなるだけ。1 日を超える期間に適用する。
+ */
+const CHART_POINTS = 720;
+
+const DAY_SECONDS = 86_400;
+
+/** /power/recent の最大期間（分）。ダッシュボードの「1ヶ月」= 30 日に合わせる */
+const MAX_RECENT_MINUTES = 43_200;
 
 /** 集約に使えるバケット秒数（1分・5分・15分・30分・1時間・3時間・6時間・1日） */
 const BUCKET_SECONDS = [60, 300, 900, 1800, 3600, 10800, 21600, 86400] as const;
@@ -21,13 +33,25 @@ const BUCKET_SECONDS = [60, 300, 900, 1800, 3600, 10800, 21600, 86400] as const;
 const RAW_BUCKET_SECONDS = BUCKET_SECONDS[0];
 
 /**
- * 期間幅を MAX_POINTS 点以内に収める最小のバケット秒数を返す。
+ * 期間幅を maxPoints 点以内に収める最小のバケット秒数を返す。
  *
  * 件数で打ち切ると期間の後半が欠落して解析結果が静かに壊れるため、
  * 常に全期間をカバーしたまま粒度だけを落とす。
  */
-const pickBucketSeconds = (spanSeconds: number): number =>
-  BUCKET_SECONDS.find((b) => spanSeconds / b <= MAX_POINTS) ?? BUCKET_SECONDS.at(-1)!;
+export const pickBucketSeconds = (spanSeconds: number, maxPoints = MAX_POINTS): number =>
+  BUCKET_SECONDS.find((b) => spanSeconds / b <= maxPoints) ?? BUCKET_SECONDS.at(-1)!;
+
+/**
+ * 実際に使うバケット秒数。
+ * 明示 resolution が MAX_POINTS を超える点数になる場合は自動粒度へ落とす。
+ * 未指定なら 1 日超はチャート向け 720 点、それ以内は最大 2000 点。
+ */
+export const resolveBucket = (spanSeconds: number, resolution: number | null): number => {
+  if (resolution !== null) {
+    return spanSeconds / resolution <= MAX_POINTS ? resolution : pickBucketSeconds(spanSeconds);
+  }
+  return pickBucketSeconds(spanSeconds, spanSeconds > DAY_SECONDS ? CHART_POINTS : MAX_POINTS);
+};
 
 /**
  * resolution クエリパラメータを解釈する。
@@ -100,20 +124,18 @@ const preparePowerQuery = (
 // 直近 N 分の電力ログ
 powerRouter.get("/power/recent", async (c) => {
   const minutes = parseInt(c.req.query("minutes") ?? "60", 10);
-  if (isNaN(minutes) || minutes < 1 || minutes > 10080) {
-    return c.json({ error: "minutes must be between 1 and 10080" }, 400);
+  if (isNaN(minutes) || minutes < 1 || minutes > MAX_RECENT_MINUTES) {
+    return c.json({ error: `minutes must be between 1 and ${MAX_RECENT_MINUTES}` }, 400);
   }
 
   const resolution = parseResolution(c.req.query("resolution"));
   if (resolution === "invalid") return c.json({ error: RESOLUTION_ERROR }, 400);
-  const bucket = resolution ?? pickBucketSeconds(minutes * 60);
+  const bucket = resolveBucket(minutes * 60, resolution);
+  const from = toDbTimestamp(new Date(Date.now() - minutes * 60_000).toISOString());
 
-  const { results } = await preparePowerQuery(
-    c.env.DB,
-    bucket,
-    "ts >= datetime('now', ? || ' minutes')",
-    [-minutes],
-  ).all<PowerLog>();
+  const { results } = await withD1Retry(() =>
+    preparePowerQuery(c.env.DB, bucket, "ts >= ?", [from]).all<PowerLog>(),
+  );
   return c.json(results);
 });
 
@@ -132,13 +154,15 @@ powerRouter.get("/power/range", async (c) => {
   if (resolution === "invalid") return c.json({ error: RESOLUTION_ERROR }, 400);
 
   const spanSeconds = Math.abs(Date.parse(to) - Date.parse(from)) / 1000;
-  const bucket = resolution ?? pickBucketSeconds(spanSeconds);
+  const bucket = resolveBucket(spanSeconds, resolution);
 
   // toDbTimestamp で正規化することで +09:00 等の非UTC表記も UTC に統一する
-  const { results } = await preparePowerQuery(c.env.DB, bucket, "ts >= ? AND ts <= ?", [
-    toDbTimestamp(from),
-    toDbTimestamp(to),
-  ]).all<PowerLog>();
+  const { results } = await withD1Retry(() =>
+    preparePowerQuery(c.env.DB, bucket, "ts >= ? AND ts <= ?", [
+      toDbTimestamp(from),
+      toDbTimestamp(to),
+    ]).all<PowerLog>(),
+  );
   return c.json(results);
 });
 
@@ -148,12 +172,15 @@ powerRouter.get("/summary/:date", async (c) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return c.json({ error: "date must be in YYYY-MM-DD format" }, 400);
   }
-  const { results } = await c.env.DB.prepare(
-    `SELECT ts, watts, ampere, cum_raw, cum_kwh FROM power_log
-     WHERE ${SQL_JST_DAY} = ? ORDER BY ts ASC`,
-  )
-    .bind(date)
-    .all<PowerLog>();
+  const { fromUtc, toUtc } = jstDayUtcBounds(date);
+  const { results } = await withD1Retry(() =>
+    c.env.DB.prepare(
+      `SELECT ts, watts, ampere, cum_raw, cum_kwh FROM power_log
+     WHERE ts >= ? AND ts < ? ORDER BY ts ASC`,
+    )
+      .bind(fromUtc, toUtc)
+      .all<PowerLog>(),
+  );
 
   const costPerKwh = parseFloat(c.env.COST_PER_KWH);
   const summary = dailySummaryFromLogs(date, results, Number.isFinite(costPerKwh) ? costPerKwh : 0);

@@ -35,6 +35,11 @@ const hasValidApiKey = (c: Context<{ Bindings: Env }>) =>
 export const createApp = () => {
   const app = new Hono<{ Bindings: Env }>();
 
+  app.onError((err, c) => {
+    console.error(err);
+    return c.json({ error: err instanceof Error ? err.message : "Internal Server Error" }, 500);
+  });
+
   // セキュリティヘッダー
   app.use("*", async (c, next) => {
     await next();

@@ -10,11 +10,13 @@
 
 直近 N 分間の電力ログを時系列順で返す。
 
+未指定の `resolution` は期間幅から自動決定する。24 時間以内は最大 2000 点（1 分粒度のまま）、1 日超は約 720 点（1 週間は 15 分、1 ヶ月は 1 時間）。点数が 2000 を超える明示指定は自動粒度へ落とす。
+
 ### クエリパラメータ
 
 | パラメータ   | 型     | デフォルト | 説明                                         |
 | ------------ | ------ | ---------- | -------------------------------------------- |
-| `minutes`    | number | 60         | 取得する過去の分数（1〜10080）               |
+| `minutes`    | number | 60         | 取得する過去の分数（1〜43200、最大 30 日）   |
 | `resolution` | number | 自動       | 集約粒度（秒）。未指定なら期間幅から自動決定 |
 
 ### レスポンス
@@ -49,6 +51,12 @@ curl https://.../api/power/recent
 # 直近 24 時間（1440 分）
 curl https://.../api/power/recent?minutes=1440
 
+# 直近 1 週間（10080 分）
+curl https://.../api/power/recent?minutes=10080
+
+# 直近 1 ヶ月（43200 分）
+curl https://.../api/power/recent?minutes=43200
+
 # 5 分粒度を明示指定
 curl "https://.../api/power/recent?minutes=1440&resolution=300"
 ```
@@ -57,7 +65,7 @@ curl "https://.../api/power/recent?minutes=1440&resolution=300"
 
 ## GET `/api/power/range`
 
-指定した時刻範囲の電力ログを時系列順で返す。
+指定した時刻範囲の電力ログを時系列順で返す。自動粒度の決め方は `/api/power/recent` と同じ。
 
 ### クエリパラメータ
 

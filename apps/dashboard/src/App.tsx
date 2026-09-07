@@ -3,7 +3,22 @@ import { todayJstDateString } from "@energy-monitor/types";
 import { PowerChart } from "./components/PowerChart";
 import { DailySummary } from "./components/DailySummary";
 
-const queryClient = new QueryClient();
+const isClientError = (error: Error) => {
+  const status = Number(/API error: (\d+)/.exec(error.message)?.[1]);
+  return Number.isFinite(status) && status < 500;
+};
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: (count, error) => {
+        if (error instanceof Error && isClientError(error)) return false;
+        return count < 5;
+      },
+      retryDelay: (count) => Math.min(500 * 2 ** count, 8_000),
+    },
+  },
+});
 
 function Dashboard() {
   const [y, m, d] = todayJstDateString().split("-");

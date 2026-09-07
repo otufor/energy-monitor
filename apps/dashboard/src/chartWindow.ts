@@ -9,13 +9,17 @@ export type ChartWindow = {
   freeRange: TimeRange | null;
 };
 
+const MINUTES_PER_DAY = 1440;
+
 export const PERIODS = [
   { label: "30分", value: 30 },
   { label: "1時間", value: 60 },
   { label: "3時間", value: 180 },
   { label: "6時間", value: 360 },
   { label: "12時間", value: 720 },
-  { label: "24時間", value: 1440 },
+  { label: "24時間", value: MINUTES_PER_DAY },
+  { label: "1週間", value: 7 * MINUTES_PER_DAY },
+  { label: "1ヶ月", value: 30 * MINUTES_PER_DAY },
 ] as const;
 
 export const createChartWindow = (periodMinutes = 60): ChartWindow => ({

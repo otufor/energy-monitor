@@ -16,3 +16,19 @@ export const previousJstDate = (now: Date): string =>
 
 /** いまの瞬間が属する JST の暦日。DailySummary の「今日」はこれを使う。 */
 export const todayJstDateString = (now: Date = new Date()): string => toJstDateString(now);
+
+const toUtcDbTimestamp = (d: Date): string =>
+  d
+    .toISOString()
+    .replace("T", " ")
+    .replace(/\.\d{3}Z$/, "");
+
+/**
+ * JST 暦日の半開区間 [from, to) を、D1 の ts 列と比較できる UTC 文字列にする。
+ * `date(ts, '+9 hours') = ?` は ts のインデックスを使えず、行が増えると D1 が 500 になる。
+ */
+export function jstDayUtcBounds(date: string): { fromUtc: string; toUtc: string } {
+  const from = new Date(`${date}T00:00:00+09:00`);
+  const to = new Date(from.getTime() + 24 * 60 * 60 * 1000);
+  return { fromUtc: toUtcDbTimestamp(from), toUtc: toUtcDbTimestamp(to) };
+}
