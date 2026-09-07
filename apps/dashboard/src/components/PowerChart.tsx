@@ -14,6 +14,9 @@ import {
 import { format, subMinutes, addMinutes } from "date-fns";
 import { useRecentPower, usePowerRange } from "../hooks/usePowerData";
 
+/** プロット領域を Recharts から取得できるまでのあいだ仮定する Y 軸幅 (px) */
+const FALLBACK_Y_AXIS_WIDTH = 60;
+
 const PERIODS = [
   { label: "30分", value: 30 },
   { label: "1時間", value: 60 },
@@ -37,7 +40,7 @@ export const PowerChart = () => {
   const dragRef = useRef<{ startX: number; startDomain: [number, number] } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  // 閾値（デフォルト 3000W、localStorage 永続化）
+  // ライブ表示中だけ 60 秒ごとに再取得する
   const [autoRefresh, setAutoRefresh] = useState(false);
 
   // 閾値（デフォルト 3000W、localStorage 永続化）
@@ -56,15 +59,17 @@ export const PowerChart = () => {
   const isFreeMode = freeRange !== null;
   const isLive = !isFreeMode && anchorTime === null;
 
-  // --- 期間モード用フェッチ ---
-  const rangeFrom = useMemo(
-    () => (!isFreeMode && !isLive ? subMinutes(anchorTime!, periodMinutes).toISOString() : ""),
-    [isFreeMode, isLive, anchorTime, periodMinutes],
-  );
-  const rangeTo = useMemo(
-    () => (!isFreeMode && !isLive ? anchorTime!.toISOString() : ""),
-    [isFreeMode, isLive, anchorTime],
-  );
+  // 任意範囲モードも期間さかのぼりモードも同じ range API を叩くため、
+  // 取得範囲だけをモードごとに決めて 1 本のクエリにまとめる。
+  const [rangeFrom, rangeTo] = useMemo<[string, string]>(() => {
+    if (freeRange) {
+      return [new Date(freeRange[0]).toISOString(), new Date(freeRange[1]).toISOString()];
+    }
+    if (anchorTime) {
+      return [subMinutes(anchorTime, periodMinutes).toISOString(), anchorTime.toISOString()];
+    }
+    return ["", ""]; // ライブ表示中は range を使わない
+  }, [freeRange, anchorTime, periodMinutes]);
 
   const {
     data: recentData,
@@ -75,26 +80,11 @@ export const PowerChart = () => {
     data: rangeData,
     isLoading: rangeLoading,
     isError: rangeError,
-  } = usePowerRange(rangeFrom, rangeTo, !isFreeMode && !isLive);
+  } = usePowerRange(rangeFrom, rangeTo, !isLive);
 
-  // --- 任意範囲モード用フェッチ ---
-  const freeFrom = useMemo(
-    () => (isFreeMode ? new Date(freeRange![0]).toISOString() : ""),
-    [isFreeMode, freeRange],
-  );
-  const freeTo = useMemo(
-    () => (isFreeMode ? new Date(freeRange![1]).toISOString() : ""),
-    [isFreeMode, freeRange],
-  );
-  const {
-    data: freeData,
-    isLoading: freeLoading,
-    isError: freeError,
-  } = usePowerRange(freeFrom, freeTo, isFreeMode);
-
-  const data = isFreeMode ? freeData : isLive ? recentData : rangeData;
-  const isLoading = isFreeMode ? freeLoading : isLive ? recentLoading : rangeLoading;
-  const isError = isFreeMode ? freeError : isLive ? recentError : rangeError;
+  const data = isLive ? recentData : rangeData;
+  const isLoading = isLive ? recentLoading : rangeLoading;
+  const isError = isLive ? recentError : rangeError;
 
   const clearFree = () => {
     setFreeRange(null);
@@ -267,10 +257,16 @@ const ChartBody = ({
     return [Date.now() - periodMinutes * 60_000, Date.now()];
   }, [viewDomain, freeRange, chartData, periodMinutes]);
 
-  const getPlotWidth = useCallback((): number => {
+  // 実際のプロット領域。ThresholdLineInner が Recharts から取得して同期する。
+  // Y 軸幅は目盛りラベルの桁数やフォントで変わるため、固定値で近似すると
+  // ズーム中心とパン距離が静かにずれる。取得できるまでのみ近似値を使う。
+  const plotAreaRef = useRef<{ x: number; width: number } | null>(null);
+
+  const getPlotArea = useCallback((): { x: number; width: number } => {
+    if (plotAreaRef.current) return plotAreaRef.current;
     const el = chartWrapperRef.current;
-    if (!el) return 600;
-    return el.getBoundingClientRect().width - 60; // 60px = Y軸幅の近似
+    const width = el ? el.getBoundingClientRect().width - FALLBACK_Y_AXIS_WIDTH : 600;
+    return { x: FALLBACK_Y_AXIS_WIDTH, width };
   }, [chartWrapperRef]);
 
   // currentDomain は viewDomain 変化ごとに再生成されるため ref で最新値を保持
@@ -294,8 +290,8 @@ const ChartBody = ({
       const factor = e.deltaY > 0 ? 1.25 : 0.8;
 
       const rect = el.getBoundingClientRect();
-      const plotLeft = rect.left + 60;
-      const plotWidth = getPlotWidth();
+      const { x: plotX, width: plotWidth } = getPlotArea();
+      const plotLeft = rect.left + plotX;
       const ratio = Math.max(0, Math.min(1, (e.clientX - plotLeft) / plotWidth));
 
       const center = d0 + span * ratio;
@@ -319,7 +315,7 @@ const ChartBody = ({
       el.removeEventListener("wheel", onWheel);
       if (wheelCommitTimerRef.current !== null) clearTimeout(wheelCommitTimerRef.current);
     };
-  }, [getPlotWidth, chartWrapperRef, setFreeRange, setViewDomain]);
+  }, [getPlotArea, chartWrapperRef, setFreeRange, setViewDomain]);
 
   // ドラッグパン（mousemove で viewDomain 更新、mouseup で freeRange へコミット）
   useEffect(() => {
@@ -329,7 +325,7 @@ const ChartBody = ({
       if (Math.abs(dx) < 3 && !isDragging) return;
       setIsDragging(true);
       const [d0, d1] = dragRef.current.startDomain;
-      const dMs = -(dx / getPlotWidth()) * (d1 - d0);
+      const dMs = -(dx / getPlotArea().width) * (d1 - d0);
       setViewDomain([d0 + dMs, d1 + dMs]);
     };
     const onUp = () => {
@@ -348,15 +344,7 @@ const ChartBody = ({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [
-    isDragging,
-    currentDomain,
-    getPlotWidth,
-    dragRef,
-    setFreeRange,
-    setViewDomain,
-    setIsDragging,
-  ]);
+  }, [isDragging, currentDomain, getPlotArea, dragRef, setFreeRange, setViewDomain, setIsDragging]);
 
   // 閾値ドラッグ
   useEffect(() => {
@@ -428,6 +416,7 @@ const ChartBody = ({
             threshold={threshold}
             setThresholdDragging={setThresholdDragging}
             yInverseScaleRef={yInverseScaleRef}
+            plotAreaRef={plotAreaRef}
           />
         </AreaChart>
       </ResponsiveContainer>
@@ -439,6 +428,7 @@ type ThresholdLineInnerProps = {
   threshold: number;
   setThresholdDragging: (v: boolean) => void;
   yInverseScaleRef: React.RefObject<((px: number) => unknown) | null>;
+  plotAreaRef: React.RefObject<{ x: number; width: number } | null>;
 };
 
 // Recharts 3.x: <AreaChart> 直下に直接レンダリングすることでチャートコンテキストフックが使える
@@ -446,14 +436,18 @@ const ThresholdLineInner = ({
   threshold,
   setThresholdDragging,
   yInverseScaleRef,
+  plotAreaRef,
 }: ThresholdLineInnerProps) => {
   const yScale = useYAxisScale();
   const yInverseScale = useYAxisInverseScale();
   const plotArea = usePlotArea();
 
-  // 逆スケールを ref に同期（閾値ドラッグハンドラから参照）
+  // 逆スケールとプロット領域を ref に同期（閾値ドラッグ / ホイールズームから参照）
   if (yInverseScale) {
     yInverseScaleRef.current = yInverseScale as (px: number) => unknown;
+  }
+  if (plotArea) {
+    plotAreaRef.current = { x: plotArea.x, width: plotArea.width };
   }
 
   if (!yScale || !plotArea) return null;
