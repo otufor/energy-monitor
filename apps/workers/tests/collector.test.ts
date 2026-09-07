@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { classifyCumDecrease, collector, extractSmartMeterData } from "../src/collector";
 import type { Env } from "../src/index";
+import { makeEnv as makeBaseEnv } from "./helpers";
 import { unitFactor } from "@energy-monitor/types";
 import type { NatureRemoAppliance } from "@energy-monitor/types";
 
@@ -165,17 +166,7 @@ const makeMockDb = (prevCumRaw: number | null) => {
 };
 
 const makeCollectorEnv = (db: D1Database, overrides?: Partial<Env>): Env =>
-  ({
-    DB: db,
-    R2: {} as R2Bucket,
-    NATURE_TOKEN: "test-token",
-    LINE_TOKEN: "test-line-token",
-    COST_PER_KWH: "30",
-    ALERT_THRESHOLD_WATTS: "3000",
-    API_KEY: "",
-    ALLOWED_ORIGINS: "",
-    ...overrides,
-  }) as Env;
+  makeBaseEnv({ DB: db, ...overrides });
 
 /** cum_raw を指定した Nature Remo API レスポンスを組み立てる */
 const smartMeterResponse = (watts: number, cumRaw: number) =>

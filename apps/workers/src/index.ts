@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { cors } from "hono/cors";
 import { collector } from "./collector";
 import { powerRouter } from "./api";
@@ -26,6 +27,16 @@ const isPagesPreviewOrigin = (origin: string) => /^https:\/\/[a-z0-9-]+\.pages\.
 
 const isAllowedOrigin = (origin: string, allowed: string[]) =>
   allowed.includes(origin) || isPagesPreviewOrigin(origin);
+
+/**
+ * X-Api-Key が env.API_KEY と一致するか判定する。
+ * API_KEY 未設定時は常に false（＝閉じる側に倒す）。
+ *
+ * 保護対象が増えても判定を一箇所に保ち、比較方法を強化したときに
+ * 片方だけ更新して穴が残ることがないようにする。
+ */
+const hasValidApiKey = (c: Context<{ Bindings: Env }>) =>
+  Boolean(c.env.API_KEY) && c.req.header("X-Api-Key") === c.env.API_KEY;
 
 export const createApp = () => {
   const app = new Hono<{ Bindings: Env }>();
@@ -59,16 +70,10 @@ export const createApp = () => {
 
   // 読み取り API は公開し、書き込み系だけ API キーで保護する。
   app.use("/api/*", async (c, next) => {
-    if (c.req.method === "OPTIONS") {
+    if (c.req.method === "OPTIONS" || c.req.method === "GET") {
       return next();
     }
-
-    if (c.req.method === "GET") {
-      return next();
-    }
-
-    const key = c.req.header("X-Api-Key");
-    if (!c.env.API_KEY || key !== c.env.API_KEY) {
+    if (!hasValidApiKey(c)) {
       return c.json({ error: "Unauthorized" }, 401);
     }
     return next();
@@ -78,8 +83,7 @@ export const createApp = () => {
 
   // Dev only: manual trigger for scheduled collector (API キー認証必須)
   app.get("/dev/collect", async (c) => {
-    const key = c.req.header("X-Api-Key");
-    if (!c.env.API_KEY || key !== c.env.API_KEY) {
+    if (!hasValidApiKey(c)) {
       return c.json({ error: "Unauthorized" }, 401);
     }
     try {

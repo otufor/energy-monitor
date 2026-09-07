@@ -45,13 +45,51 @@ const RAW_COLUMNS = "ts, watts, ampere, cum_raw, cum_kwh";
  * 原因究明）なので、平均で潰さずに watts_max を別フィールドで併せて返す。
  * cum_raw / cum_kwh は単調増加カウンターなので MAX が正しい。
  */
-const bucketColumns = () => `
+const BUCKET_COLUMNS = `
   datetime((CAST(strftime('%s', ts) AS INTEGER) / ?) * ?, 'unixepoch') AS ts,
   ROUND(AVG(watts), 1)  AS watts,
   MAX(watts)            AS watts_max,
   ROUND(AVG(ampere), 2) AS ampere,
   MAX(cum_raw)          AS cum_raw,
   MAX(cum_kwh)          AS cum_kwh`;
+
+/** D1 の ts 列と比較できる "YYYY-MM-DD HH:MM:SS" (UTC) に正規化する */
+const toDbTimestamp = (iso: string) =>
+  new Date(iso)
+    .toISOString()
+    .replace("T", " ")
+    .replace(/\.\d{3}Z$/, "");
+
+/**
+ * 期間条件に bucket 粒度を適用した SELECT を組み立てる。
+ *
+ * 生データと集約とで SELECT 句・GROUP BY・バインド順がまとめて変わるため、
+ * /power/recent と /power/range の双方を必ずここに通し、
+ * 片側だけ直して静かに食い違うことがないようにする。
+ */
+const preparePowerQuery = (
+  db: D1Database,
+  bucket: number,
+  whereSql: string,
+  whereBinds: (string | number)[],
+) =>
+  bucket === RAW_BUCKET_SECONDS
+    ? db
+        .prepare(
+          `SELECT ${RAW_COLUMNS} FROM power_log
+     WHERE ${whereSql}
+     ORDER BY ts ASC`,
+        )
+        .bind(...whereBinds)
+    : db
+        .prepare(
+          `SELECT ${BUCKET_COLUMNS}
+     FROM power_log
+     WHERE ${whereSql}
+     GROUP BY CAST(strftime('%s', ts) AS INTEGER) / ?
+     ORDER BY ts ASC`,
+        )
+        .bind(bucket, bucket, ...whereBinds, bucket);
 
 // 直近 N 分の電力ログ
 powerRouter.get("/power/recent", async (c) => {
@@ -64,22 +102,12 @@ powerRouter.get("/power/recent", async (c) => {
   if (resolution === "invalid") return c.json({ error: RESOLUTION_ERROR }, 400);
   const bucket = resolution ?? pickBucketSeconds(minutes * 60);
 
-  const stmt =
-    bucket === RAW_BUCKET_SECONDS
-      ? c.env.DB.prepare(
-          `SELECT ${RAW_COLUMNS} FROM power_log
-     WHERE ts >= datetime('now', ? || ' minutes')
-     ORDER BY ts ASC`,
-        ).bind(-minutes)
-      : c.env.DB.prepare(
-          `SELECT ${bucketColumns()}
-     FROM power_log
-     WHERE ts >= datetime('now', ? || ' minutes')
-     GROUP BY CAST(strftime('%s', ts) AS INTEGER) / ?
-     ORDER BY ts ASC`,
-        ).bind(bucket, bucket, -minutes, bucket);
-
-  const { results } = await stmt.all<PowerLog>();
+  const { results } = await preparePowerQuery(
+    c.env.DB,
+    bucket,
+    "ts >= datetime('now', ? || ' minutes')",
+    [-minutes],
+  ).all<PowerLog>();
   return c.json(results);
 });
 
@@ -97,32 +125,14 @@ powerRouter.get("/power/range", async (c) => {
   const resolution = parseResolution(c.req.query("resolution"));
   if (resolution === "invalid") return c.json({ error: RESOLUTION_ERROR }, 400);
 
-  // Date オブジェクトで正規化することで +09:00 等の非UTC表記も UTC に統一する
-  const toDb = (iso: string) =>
-    new Date(iso)
-      .toISOString()
-      .replace("T", " ")
-      .replace(/\.\d{3}Z$/, "");
-
   const spanSeconds = Math.abs(Date.parse(to) - Date.parse(from)) / 1000;
   const bucket = resolution ?? pickBucketSeconds(spanSeconds);
 
-  const stmt =
-    bucket === RAW_BUCKET_SECONDS
-      ? c.env.DB.prepare(
-          `SELECT ${RAW_COLUMNS} FROM power_log
-     WHERE ts >= ? AND ts <= ?
-     ORDER BY ts ASC`,
-        ).bind(toDb(from), toDb(to))
-      : c.env.DB.prepare(
-          `SELECT ${bucketColumns()}
-     FROM power_log
-     WHERE ts >= ? AND ts <= ?
-     GROUP BY CAST(strftime('%s', ts) AS INTEGER) / ?
-     ORDER BY ts ASC`,
-        ).bind(bucket, bucket, toDb(from), toDb(to), bucket);
-
-  const { results } = await stmt.all<PowerLog>();
+  // toDbTimestamp で正規化することで +09:00 等の非UTC表記も UTC に統一する
+  const { results } = await preparePowerQuery(c.env.DB, bucket, "ts >= ? AND ts <= ?", [
+    toDbTimestamp(from),
+    toDbTimestamp(to),
+  ]).all<PowerLog>();
   return c.json(results);
 });
 

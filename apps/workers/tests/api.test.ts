@@ -2,23 +2,15 @@ import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import { Hono } from "hono";
 import { powerRouter } from "../src/api";
 import { createApp, type Env } from "../src/index";
+import { makeEnv as makeBaseEnv } from "./helpers";
 
 // D1Database のモック
 const mockD1 = {
   prepare: vi.fn(),
 };
 
-const makeEnv = (overrides?: Partial<Env>): Env => ({
-  DB: mockD1 as unknown as D1Database,
-  R2: {} as R2Bucket,
-  NATURE_TOKEN: "test-token",
-  LINE_TOKEN: "test-line-token",
-  COST_PER_KWH: "30",
-  ALERT_THRESHOLD_WATTS: "3000",
-  API_KEY: "",
-  ALLOWED_ORIGINS: "",
-  ...overrides,
-});
+const makeEnv = (overrides?: Partial<Env>): Env =>
+  makeBaseEnv({ DB: mockD1 as unknown as D1Database, ...overrides });
 
 const makeApp = (env: Env) => {
   const app = new Hono<{ Bindings: Env }>();

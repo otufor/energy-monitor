@@ -7,19 +7,10 @@ import {
 } from "../src/export";
 import { DAILY_EXPORT_CRON, runScheduled } from "../src/index";
 import type { Env } from "../src/index";
+import { makeEnv as makeBaseEnv } from "./helpers";
 
-const makeEnv = (overrides?: Partial<Env>): Env =>
-  ({
-    DB: {} as D1Database,
-    R2: {} as R2Bucket,
-    NATURE_TOKEN: "test-token",
-    LINE_TOKEN: "",
-    COST_PER_KWH: "30",
-    ALERT_THRESHOLD_WATTS: "3000",
-    API_KEY: "",
-    ALLOWED_ORIGINS: "",
-    ...overrides,
-  }) as Env;
+/** 毎分 cron の経路が LINE 通知に分岐しないよう、通知は既定で無効にしておく */
+const makeEnv = (overrides?: Partial<Env>): Env => makeBaseEnv({ LINE_TOKEN: "", ...overrides });
 
 /** 指定した行を返す D1 モック */
 const makeDb = (rows: unknown[]) => {
