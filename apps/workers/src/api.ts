@@ -2,6 +2,10 @@ import { Hono } from "hono";
 import type { Env } from "./index";
 import type { PowerLog, DailySummary } from "@energy-monitor/types";
 
+// JST の 1 日分を抽出する条件。対象日 (YYYY-MM-DD) を 2 回 bind する。
+// ts (UTC) を関数で加工すると idx_power_log_ts が効かず全件スキャンになるため、範囲で比較する。
+const JST_DAY_FILTER = `ts >= datetime(?, '-9 hours') AND ts < datetime(?, '+1 day', '-9 hours')`;
+
 export const powerRouter = new Hono<{ Bindings: Env }>();
 
 // 直近 N 分の電力ログ
@@ -62,12 +66,13 @@ powerRouter.get("/summary/:date", async (c) => {
        ROUND(COALESCE(MAX(cum_kwh) - MIN(cum_kwh), 0), 3)      AS total_kwh,
        MAX(watts)                                              AS peak_watts,
        (SELECT ts FROM power_log
-        WHERE date(ts, '+9 hours') = ? ORDER BY watts DESC LIMIT 1) AS peak_time,
+        WHERE ${JST_DAY_FILTER}
+        ORDER BY watts DESC LIMIT 1)                           AS peak_time,
        ROUND(AVG(watts), 1)                                    AS avg_watts
      FROM power_log
-     WHERE date(ts, '+9 hours') = ?`,
+     WHERE ${JST_DAY_FILTER}`,
   )
-    .bind(date, date, date)
+    .bind(date, date, date, date, date)
     .first<Omit<DailySummary, "cost_yen">>();
 
   if (!row) return c.json({ error: "No data" }, 404);
@@ -84,9 +89,9 @@ powerRouter.post("/export/daily", async (c) => {
   }
   const { results } = await c.env.DB.prepare(
     `SELECT ts, watts, ampere, cum_raw, cum_kwh FROM power_log
-     WHERE date(ts, '+9 hours') = ? ORDER BY ts ASC`,
+     WHERE ${JST_DAY_FILTER} ORDER BY ts ASC`,
   )
-    .bind(date)
+    .bind(date, date)
     .all<PowerLog>();
 
   const csv = [

@@ -93,7 +93,7 @@ Ctrl+C で両方終了する。
 ### タイムスタンプの扱い
 
 - D1 の `power_log.ts` は **UTC** で保存される（`datetime('now')` = UTC）
-- API の日付フィルターは `date(ts, '+9 hours')` で JST に変換してから比較する
+- API の日付フィルターは JST の対象日を UTC の範囲に変換して比較する（`ts >= datetime(?, '-9 hours') AND ts < datetime(?, '+1 day', '-9 hours')`）。`date(ts, '+9 hours')` のように `ts` 側を加工するとインデックスが効かず全件スキャンになるため使わない
 - フロントエンドは `new Date(ts.replace(' ', 'T') + 'Z')` でUTCとして解釈し、ブラウザのローカル時刻（JST）で表示する
 
 ### 環境変数の省略
