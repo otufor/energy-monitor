@@ -13,11 +13,13 @@ export type { CollectorEnv, Env, ExportEnv } from "./env";
 const DEFAULT_ALLOWED_ORIGINS = [
   "http://localhost:5173",
   "http://127.0.0.1:5173",
-  "https://energy-monitor.pages.dev",
+  "https://energy-monitor-8sa.pages.dev",
   "https://energy-monitor-notebook.mh076144.workers.dev",
 ];
 
-const isPagesPreviewOrigin = (origin: string) => /^https:\/\/[a-z0-9-]+\.pages\.dev$/i.test(origin);
+/** dashboard のプレビュー。pages.dev は誰でも使えるため、自分のプロジェクト名まで確かめる */
+const isPagesPreviewOrigin = (origin: string) =>
+  /^https:\/\/[a-z0-9-]+\.energy-monitor-8sa\.pages\.dev$/i.test(origin);
 
 const isAllowedOrigin = (origin: string, allowed: string[]) =>
   allowed.includes(origin) || isPagesPreviewOrigin(origin);
