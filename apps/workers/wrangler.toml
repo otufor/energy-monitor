@@ -2,6 +2,7 @@ name = "energy-monitor-workers"
 main = "src/index.ts"
 compatibility_date = "2026-03-17"
 compatibility_flags = ["nodejs_compat"]
+keep_vars = true # ダッシュボードで設定した変数をデプロイ時に消さない
 
 [triggers]
 crons = [

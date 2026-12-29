@@ -44,7 +44,8 @@ Ctrl+C で両方終了する。
 ### タイムスタンプの扱い
 
 - D1 の `power_log.ts` は **UTC** で保存される（`datetime('now')` = UTC）
-- JST 暦日は `@energy-monitor/types` の `SQL_JST_DAY` / `todayJstDateString` / `previousJstDate` を使う
+- JST の当日と前日は `@energy-monitor/types` の `todayJstDateString` と `previousJstDate` で求める。
+- JST の日付検索には `jstDayUtcBounds` で UTC の境界を求め、`ts >= ? AND ts < ?` で比較する。`ts` 列を関数で加工するとインデックスが効かず全件スキャンになる。
 - フロントエンドは `new Date(ts.replace(' ', 'T') + 'Z')` でUTCとして解釈し、ブラウザのローカル時刻（JST）で表示する
 
 ### 環境変数の省略

@@ -1,6 +1,3 @@
-/** D1 の ts は UTC。暦日比較は必ずこの式で JST に直してから行う。 */
-export const SQL_JST_DAY = "date(ts, '+9 hours')";
-
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 /** D1 の ts は UTC で保存されるため、JST に直してから日付を取り出す */

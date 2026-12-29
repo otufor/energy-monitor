@@ -1,11 +1,5 @@
 import { describe, it, expect } from "vite-plus/test";
-import {
-  toJstDateString,
-  previousJstDate,
-  todayJstDateString,
-  SQL_JST_DAY,
-  jstDayUtcBounds,
-} from "../src/jst";
+import { toJstDateString, previousJstDate, todayJstDateString, jstDayUtcBounds } from "../src/jst";
 
 describe("toJstDateString / previousJstDate", () => {
   it.each([
@@ -22,10 +16,6 @@ describe("toJstDateString / previousJstDate", () => {
 
   it("todayJstDateString は now の JST 暦日", () => {
     expect(todayJstDateString(new Date("2025-01-01T15:30:00Z"))).toBe("2025-01-02");
-  });
-
-  it("SQL リテラルは +9 hours", () => {
-    expect(SQL_JST_DAY).toBe("date(ts, '+9 hours')");
   });
 
   it("jstDayUtcBounds は JST 暦日を UTC 半開区間にする", () => {
