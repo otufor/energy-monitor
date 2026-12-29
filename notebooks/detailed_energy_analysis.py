@@ -59,12 +59,15 @@ def _():
         notebook_env.get("MARIMO_API_KEY", ""),
     )
     weekday_labels_ja = ["月", "火", "水", "木", "金", "土", "日"]
+    # ブラウザ版の Python には時差データがなく "Asia/Tokyo" を解決できないため、固定の時差を使う
+    jst = timezone(timedelta(hours=9), "JST")
     return (
         alt,
         datetime,
         default_api_key,
         default_api_url,
         json,
+        jst,
         mo,
         pd,
         sys,
@@ -356,6 +359,7 @@ def _(
 
 @app.cell
 def _(
+    jst,
     mo,
     pd,
     power_dataset,
@@ -371,7 +375,7 @@ def _(
 
     power_df = pd.DataFrame(power_dataset).sort_values("ts").reset_index(drop=True)
     power_df["ts_utc"] = pd.to_datetime(power_df["ts"], utc=True)
-    power_df["ts_jst"] = power_df["ts_utc"].dt.tz_convert("Asia/Tokyo")
+    power_df["ts_jst"] = power_df["ts_utc"].dt.tz_convert(jst)
     power_df["date_jst"] = power_df["ts_jst"].dt.strftime("%Y-%m-%d")
     power_df["hour_jst"] = power_df["ts_jst"].dt.hour
     power_df["weekday_index"] = power_df["ts_jst"].dt.weekday
@@ -589,7 +593,7 @@ def _(
 
 
 @app.cell
-def _(describe_weather_code, pd, weather_fetch_error, weather_payload):
+def _(describe_weather_code, jst, pd, weather_fetch_error, weather_payload):
     weather_hourly_df = pd.DataFrame()
     weather_daily_df = pd.DataFrame()
     weather_overview = None
@@ -611,9 +615,7 @@ def _(describe_weather_code, pd, weather_fetch_error, weather_payload):
             weather_hourly_df["weather_label"] = weather_hourly_df["weather_code"].map(
                 describe_weather_code
             )
-            weather_hourly_df["ts_jst"] = pd.to_datetime(weather_hourly_df["ts_jst"]).dt.tz_localize(
-                "Asia/Tokyo"
-            )
+            weather_hourly_df["ts_jst"] = pd.to_datetime(weather_hourly_df["ts_jst"]).dt.tz_localize(jst)
             weather_hourly_df["date_jst"] = weather_hourly_df["ts_jst"].dt.strftime("%Y-%m-%d")
             daily_weather_context_df = (
                 weather_hourly_df.groupby("date_jst", as_index=False)
