@@ -305,14 +305,34 @@ def _(
     if from_iso > to_iso:
         mo.stop(True, mo.callout("開始日時が終了日時より後になっています。", kind="warn"))
 
-    request_path = "/api/power/range?" + urllib.parse.urlencode(
-        {
-            "from": from_iso,
-            "to": to_iso,
-        }
-    )
-    power_dataset = fetch_json(
-        request_path
+    def fetch_power_logs(start: datetime, end: datetime):
+        """1分ごとの生データを取得する。
+
+        API は1日を超える期間を平均値に間引く。ピークや高負荷イベントの解析には
+        生データが要るため、1日ずつ取得してつなぐ。途中で失敗したら全体を失敗にする。
+        """
+        starts = [start]
+        while starts[-1] + timedelta(days=1) <= end:
+            starts.append(starts[-1] + timedelta(days=1))
+
+        rows = []
+        path = ""
+        for chunk_start in mo.status.progress_bar(
+            starts, title="電力データを取得中", remove_on_exit=True
+        ):
+            # API は from と to の両端を含むので、次の区間と重ならないよう1秒手前で切る
+            chunk_end = min(chunk_start + timedelta(days=1, seconds=-1), end)
+            path = "/api/power/range?" + urllib.parse.urlencode(
+                {"from": chunk_start.isoformat(), "to": chunk_end.isoformat()}
+            )
+            chunk = fetch_json(path)
+            if not isinstance(chunk, list):
+                return chunk, path
+            rows.extend(chunk)
+        return rows, path
+
+    power_dataset, request_path = fetch_power_logs(
+        datetime.fromisoformat(from_iso), datetime.fromisoformat(to_iso)
     )
 
     if isinstance(power_dataset, dict) and power_dataset.get("error"):
@@ -947,7 +967,7 @@ def _(event_summary_df, mo):
     }
     event_selector = mo.ui.dropdown(
         options=event_options,
-        value=event_summary_df.iloc[0]["event_id"],
+        value=event_summary_df.iloc[0]["event_label"],
         label="前後比較するイベント",
         full_width=True,
     )

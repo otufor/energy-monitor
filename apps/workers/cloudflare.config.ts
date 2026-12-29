@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => ({
       COST_PER_KWH: bindings.text("30"),
       ALERT_THRESHOLD_WATTS: bindings.text("3000"),
       // カンマ区切りで許可するオリジンを設定
-      // 例: "https://energy-monitor.pages.dev,http://localhost:5173"
+      // 例: "https://energy-monitor-8sa.pages.dev,http://localhost:5173"
       ALLOWED_ORIGINS: bindings.text(""),
       // cf dev は宣言した secret だけを .dev.vars から読む。
       // 本番で宣言すると未登録の secret があるだけでデプロイが失敗するため、開発時に限る。

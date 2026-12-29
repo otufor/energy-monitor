@@ -336,20 +336,27 @@ describe("CORS preflight", () => {
     expect(res.headers.get("Access-Control-Allow-Headers")).toContain("X-Api-Key");
   });
 
-  it("Cloudflare Pages preview origin からの OPTIONS を許可する", async () => {
-    const res = await makeWorkerApp(makeEnv({ API_KEY: "secret" }))("/api/summary/2025-01-01", {
+  const allowedOriginFor = async (origin: string) => {
+    const res = await makeWorkerApp(makeEnv())("/api/summary/2025-01-01", {
       method: "OPTIONS",
-      headers: {
-        Origin: "https://energy-monitor-8sa.pages.dev",
-        "Access-Control-Request-Method": "GET",
-        "Access-Control-Request-Headers": "X-Api-Key",
-      },
+      headers: { Origin: origin, "Access-Control-Request-Method": "GET" },
     });
+    return res.headers.get("Access-Control-Allow-Origin");
+  };
 
-    expect(res.status).toBe(204);
-    expect(res.headers.get("Access-Control-Allow-Origin")).toBe(
-      "https://energy-monitor-8sa.pages.dev",
-    );
+  it.each([
+    "https://energy-monitor-8sa.pages.dev",
+    "https://6df4c3b2.energy-monitor-8sa.pages.dev",
+  ])("dashboard の本番とプレビューを許可する: %s", async (origin) => {
+    expect(await allowedOriginFor(origin)).toBe(origin);
+  });
+
+  it.each([
+    "https://energy-monitor.pages.dev",
+    "https://evil-energy-monitor-8sa.pages.dev",
+    "https://energy-monitor-8sa.pages.dev.example.com",
+  ])("別サイトは許可しない: %s", async (origin) => {
+    expect(await allowedOriginFor(origin)).toBeNull();
   });
 });
 
