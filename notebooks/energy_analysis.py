@@ -64,8 +64,23 @@ async def _():
         notebook_env.get("MARIMO_API_KEY", ""),
     )
 
+    # 日次レポートの対象日 (YYYY-MM-DD)。指定すると、直近ではなくその日の 0 時から 24 時を表示する
+    report_date = os.environ.get("MARIMO_REPORT_DATE")
+
     jst = timezone(timedelta(hours=9))
-    return alt, datetime, default_api_key, default_api_url, json, jst, mo, os, Path, urllib
+    return (
+        alt,
+        datetime,
+        default_api_key,
+        default_api_url,
+        json,
+        jst,
+        mo,
+        os,
+        Path,
+        report_date,
+        urllib,
+    )
 
 
 @app.cell
@@ -115,7 +130,7 @@ def _(mo):
 
 
 @app.cell
-def _(api_key, api_url, json, minutes_slider, mo, urllib):
+def _(api_key, api_url, datetime, json, jst, minutes_slider, mo, report_date, urllib):
     allowed_hosts = {
         "localhost",
         "127.0.0.1",
@@ -151,9 +166,26 @@ def _(api_key, api_url, json, minutes_slider, mo, urllib):
         except Exception as exc:
             return {"error": str(exc)}
 
-    recent_data = fetch_json(f"/api/power/recent?minutes={minutes_slider.value}")
+    if report_date:
+        recent_data = fetch_json(
+            f"/api/power/range?from={report_date}T00:00:00%2B09:00&to={report_date}T23:59:59%2B09:00"
+        )
+    else:
+        recent_data = fetch_json(f"/api/power/recent?minutes={minutes_slider.value}")
 
+    chart_data = []
     if isinstance(recent_data, list) and recent_data:
+        # 時差なしの日本時間にして、見る環境の時差に関係なく同じ時刻で描く
+        chart_data = [
+            {
+                **row,
+                "ts_jst": datetime.fromisoformat(f"{row['ts']}+00:00")
+                .astimezone(jst)
+                .replace(tzinfo=None)
+                .isoformat(),
+            }
+            for row in recent_data
+        ]
         latest = recent_data[-1]
         latest_view = mo.md(
             f"""
@@ -163,7 +195,6 @@ def _(api_key, api_url, json, minutes_slider, mo, urllib):
             |--------|-------|
             | Timestamp (UTC) | `{latest.get('ts', '-')}` |
             | Power | **{latest.get('watts', 0):.0f} W** |
-            | Current | **{latest.get('ampere', 0):.1f} A** |
             | Cumulative | **{latest.get('cum_kwh', 0):.1f} kWh** |
             """
         )
@@ -174,23 +205,23 @@ def _(api_key, api_url, json, minutes_slider, mo, urllib):
         )
 
     latest_view
-    return fetch_json, recent_data
+    return chart_data, fetch_json
 
 
 @app.cell
-def _(alt, mo, recent_data):
-    if not (isinstance(recent_data, list) and recent_data):
+def _(alt, chart_data, mo):
+    if not chart_data:
         mo.stop(True)
 
     power_chart = (
-        alt.Chart(alt.Data(values=recent_data))
+        alt.Chart(alt.Data(values=chart_data))
         .mark_area(line=True, color="#4f86c6", opacity=0.3)
         .encode(
-            x=alt.X("ts:N", title="Timestamp (UTC)", axis=alt.Axis(labelAngle=-45, labelLimit=120)),
+            x=alt.X("ts_jst:T", title="Time (JST)"),
             y=alt.Y("watts:Q", title="Watts"),
-            tooltip=["ts:N", "watts:Q"],
+            tooltip=[alt.Tooltip("ts_jst:T", format="%m-%d %H:%M"), "watts:Q"],
         )
-        .properties(height=300, title="Power (W) over time")
+        .properties(width="container", height=300, title="Power (W) over time")
     )
 
     mo.ui.altair_chart(power_chart)
@@ -198,29 +229,9 @@ def _(alt, mo, recent_data):
 
 
 @app.cell
-def _(alt, mo, recent_data):
-    if not (isinstance(recent_data, list) and recent_data):
-        mo.stop(True)
-
-    ampere_chart = (
-        alt.Chart(alt.Data(values=recent_data))
-        .mark_line(color="#e07b39")
-        .encode(
-            x=alt.X("ts:N", title="Timestamp (UTC)", axis=alt.Axis(labelAngle=-45, labelLimit=120)),
-            y=alt.Y("ampere:Q", title="Ampere"),
-            tooltip=["ts:N", "ampere:Q"],
-        )
-        .properties(height=250, title="Current (A) over time")
-    )
-
-    mo.ui.altair_chart(ampere_chart)
-    return
-
-
-@app.cell
-def _(datetime, jst, mo):
+def _(datetime, jst, mo, report_date):
     today_jst = datetime.now(jst).strftime("%Y-%m-%d")
-    date_picker = mo.ui.date(value=today_jst, label="Daily summary date (JST)")
+    date_picker = mo.ui.date(value=report_date or today_jst, label="Daily summary date (JST)")
     date_picker
     return (date_picker,)
 
