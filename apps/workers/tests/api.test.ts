@@ -124,6 +124,89 @@ describe("GET /api/summary/:date バリデーション", () => {
   });
 });
 
+describe("GET /api/summary/recent", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2025-01-01T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const stubLogs = (rows: unknown[]) => {
+    mockD1.prepare.mockReturnValue({
+      bind: vi.fn().mockReturnValue({
+        all: vi.fn().mockResolvedValue({ results: rows }),
+      }),
+    });
+  };
+
+  it("直近期間のピークと消費を返す", async () => {
+    stubLogs([
+      { ts: "2025-01-01 11:01:00", watts: 800, ampere: 3.5, cum_raw: 1000, cum_kwh: 100 },
+      { ts: "2025-01-01 11:30:00", watts: 2200, ampere: 10, cum_raw: 1125, cum_kwh: 112.5 },
+    ]);
+
+    const res = await makeApp(makeEnv())("/api/summary/recent?minutes=60");
+    expect(res.status).toBe(200);
+
+    const json = (await res.json()) as Record<string, number | string>;
+    expect(json.total_kwh).toBe(12.5);
+    expect(json.peak_watts).toBe(2200);
+    expect(json.cost_yen).toBe(375);
+  });
+
+  it("minutes が範囲外なら 400 を返す", async () => {
+    const res = await makeApp(makeEnv())("/api/summary/recent?minutes=0");
+    expect(res.status).toBe(400);
+  });
+
+  it("データなしは 404 を返す", async () => {
+    stubLogs([]);
+    const res = await makeApp(makeEnv())("/api/summary/recent");
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("GET /api/summary/range", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const stubLogs = (rows: unknown[]) => {
+    mockD1.prepare.mockReturnValue({
+      bind: vi.fn().mockReturnValue({
+        all: vi.fn().mockResolvedValue({ results: rows }),
+      }),
+    });
+  };
+
+  it("指定範囲のサマリーを返す", async () => {
+    stubLogs([
+      { ts: "2025-01-01 00:01:00", watts: 800, ampere: 3.5, cum_raw: 1000, cum_kwh: 100 },
+      { ts: "2025-01-01 00:30:00", watts: 2800, ampere: 12, cum_raw: 1125, cum_kwh: 112.5 },
+    ]);
+
+    const res = await makeApp(makeEnv())(
+      "/api/summary/range?from=2025-01-01T00:00:00Z&to=2025-01-01T01:00:00Z",
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as Record<string, number | string>;
+    expect(json.peak_watts).toBe(2800);
+    expect(json.total_kwh).toBe(12.5);
+  });
+
+  it("from が未指定なら 400 を返す", async () => {
+    const res = await makeApp(makeEnv())("/api/summary/range?to=2025-01-01T01:00:00Z");
+    expect(res.status).toBe(400);
+  });
+
+  it("/summary/range は日次サマリーの date として扱わない", async () => {
+    stubLogs([]);
+    const res = await makeApp(makeEnv())(
+      "/api/summary/range?from=2025-01-01T00:00:00Z&to=2025-01-01T01:00:00Z",
+    );
+    expect(res.status).toBe(404);
+  });
+});
+
 describe("POST /api/export/daily", () => {
   beforeEach(() => vi.clearAllMocks());
 

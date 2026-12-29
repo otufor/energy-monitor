@@ -1,9 +1,10 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import {
   dailySummaryFromLogs,
   DEFAULT_ALERT_THRESHOLD_WATTS,
   jstDayUtcBounds,
   parseAlertThreshold,
+  todayJstDateString,
   type PowerLog,
 } from "@energy-monitor/types";
 import { withD1Retry } from "./d1";
@@ -90,6 +91,22 @@ const toDbTimestamp = (iso: string) =>
     .replace("T", " ")
     .replace(/\.\d{3}Z$/, "");
 
+const isValidISO = (s: string) => !isNaN(Date.parse(s));
+
+type AppContext = Context<{ Bindings: Env }>;
+
+const costPerKwhOf = (env: Env): number => {
+  const n = parseFloat(env.COST_PER_KWH);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** 生ログからサマリーを組み立てる。行が無ければ 404 */
+const jsonSummary = (c: AppContext, date: string, logs: PowerLog[]) => {
+  const summary = dailySummaryFromLogs(date, logs, costPerKwhOf(c.env));
+  if (!summary) return c.json({ error: "No data" }, 404);
+  return c.json(summary);
+};
+
 /**
  * 期間条件に bucket 粒度を適用した SELECT を組み立てる。
  *
@@ -144,8 +161,6 @@ powerRouter.get("/power/range", async (c) => {
   const from = c.req.query("from");
   const to = c.req.query("to");
   if (!from || !to) return c.json({ error: "from and to are required" }, 400);
-
-  const isValidISO = (s: string) => !isNaN(Date.parse(s));
   if (!isValidISO(from) || !isValidISO(to)) {
     return c.json({ error: "from and to must be valid ISO 8601 date strings" }, 400);
   }
@@ -166,6 +181,45 @@ powerRouter.get("/power/range", async (c) => {
   return c.json(results);
 });
 
+// 直近 N 分のサマリー。チャートのライブ期間と揃える。間引かず生ログから集計する。
+powerRouter.get("/summary/recent", async (c) => {
+  const minutes = parseInt(c.req.query("minutes") ?? "60", 10);
+  if (isNaN(minutes) || minutes < 1 || minutes > MAX_RECENT_MINUTES) {
+    return c.json({ error: `minutes must be between 1 and ${MAX_RECENT_MINUTES}` }, 400);
+  }
+
+  const from = toDbTimestamp(new Date(Date.now() - minutes * 60_000).toISOString());
+  const { results } = await withD1Retry(() =>
+    c.env.DB.prepare(
+      `SELECT ${RAW_COLUMNS} FROM power_log
+     WHERE ts >= ? ORDER BY ts ASC`,
+    )
+      .bind(from)
+      .all<PowerLog>(),
+  );
+  return jsonSummary(c, todayJstDateString(), results);
+});
+
+// 任意 UTC 範囲のサマリー。チャートの履歴・ズーム範囲と揃える。
+powerRouter.get("/summary/range", async (c) => {
+  const from = c.req.query("from");
+  const to = c.req.query("to");
+  if (!from || !to) return c.json({ error: "from and to are required" }, 400);
+  if (!isValidISO(from) || !isValidISO(to)) {
+    return c.json({ error: "from and to must be valid ISO 8601 date strings" }, 400);
+  }
+
+  const { results } = await withD1Retry(() =>
+    c.env.DB.prepare(
+      `SELECT ${RAW_COLUMNS} FROM power_log
+     WHERE ts >= ? AND ts <= ? ORDER BY ts ASC`,
+    )
+      .bind(toDbTimestamp(from), toDbTimestamp(to))
+      .all<PowerLog>(),
+  );
+  return jsonSummary(c, toDbTimestamp(from).slice(0, 10), results);
+});
+
 // 日次サマリー。total_kwh は wrap 込みの期間消費電力量。
 powerRouter.get("/summary/:date", async (c) => {
   const date = c.req.param("date");
@@ -175,17 +229,13 @@ powerRouter.get("/summary/:date", async (c) => {
   const { fromUtc, toUtc } = jstDayUtcBounds(date);
   const { results } = await withD1Retry(() =>
     c.env.DB.prepare(
-      `SELECT ts, watts, ampere, cum_raw, cum_kwh FROM power_log
+      `SELECT ${RAW_COLUMNS} FROM power_log
      WHERE ts >= ? AND ts < ? ORDER BY ts ASC`,
     )
       .bind(fromUtc, toUtc)
       .all<PowerLog>(),
   );
-
-  const costPerKwh = parseFloat(c.env.COST_PER_KWH);
-  const summary = dailySummaryFromLogs(date, results, Number.isFinite(costPerKwh) ? costPerKwh : 0);
-  if (!summary) return c.json({ error: "No data" }, 404);
-  return c.json(summary);
+  return jsonSummary(c, date, results);
 });
 
 // 高負荷閾値。チャートと notebook が collector と同じ値を読む。

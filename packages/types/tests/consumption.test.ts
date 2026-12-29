@@ -92,4 +92,17 @@ describe("dailySummaryFromLogs", () => {
       cost_yen: 375,
     });
   });
+
+  it("バケットの peak は watts_max を使う", () => {
+    const summary = dailySummaryFromLogs(
+      "2025-01-01",
+      [
+        { ts: "2025-01-01 00:00:00", watts: 800, watts_max: 900, cum_raw: 1000, cum_kwh: 100 },
+        { ts: "2025-01-01 01:00:00", watts: 700, watts_max: 3500, cum_raw: 1100, cum_kwh: 110 },
+      ],
+      30,
+    );
+    expect(summary?.peak_watts).toBe(3500);
+    expect(summary?.peak_time).toBe("2025-01-01 01:00:00");
+  });
 });

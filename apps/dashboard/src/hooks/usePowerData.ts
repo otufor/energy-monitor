@@ -53,6 +53,31 @@ export const useDailySummary = (date: string) =>
     queryFn: () => apiFetch(`${API}/api/summary/${date}`),
   });
 
+/** 直近 N 分間のサマリー。期間選択のライブ表示で使う */
+export const useRecentSummary = (minutes: number, enabled = true) =>
+  useQuery<DailySummary>({
+    queryKey: ["summary", "recent", minutes],
+    queryFn: () => apiFetch(`${API}/api/summary/recent?minutes=${minutes}`),
+    enabled,
+    staleTime: staleTimeForMinutes(minutes),
+    placeholderData: (prev) => prev,
+  });
+
+/** 指定した UTC 時刻範囲のサマリー */
+export const useRangeSummary = (from: string, to: string, enabled = true) => {
+  const spanMinutes = (Date.parse(to) - Date.parse(from)) / 60_000;
+  return useQuery<DailySummary>({
+    queryKey: ["summary", "range", from, to],
+    queryFn: () =>
+      apiFetch(
+        `${API}/api/summary/range?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      ),
+    enabled,
+    staleTime: Number.isFinite(spanMinutes) ? staleTimeForMinutes(spanMinutes) : 15_000,
+    placeholderData: (prev) => prev,
+  });
+};
+
 /** collector と同じ高負荷閾値 */
 export const useMonitorConfig = () =>
   useQuery<MonitorConfig>({

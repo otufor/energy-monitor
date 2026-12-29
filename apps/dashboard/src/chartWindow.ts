@@ -46,6 +46,14 @@ export const rangeQuery = (w: ChartWindow): { from: string; to: string } | null 
   return null;
 };
 
+/** サマリー API 用。ライブは直近 N 分、それ以外は rangeQuery と同じ範囲 */
+export const summaryQuery = (
+  w: ChartWindow,
+): { kind: "recent"; minutes: number } | { kind: "range"; from: string; to: string } => {
+  const range = rangeQuery(w);
+  return range ? { kind: "range", ...range } : { kind: "recent", minutes: w.periodMinutes };
+};
+
 export const goBack = (w: ChartWindow, now: number): ChartWindow => ({
   ...w,
   freeRange: null,

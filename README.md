@@ -57,7 +57,7 @@ energy-monitor/
 │   │   └── src/
 │   │       ├── components/
 │   │       │   ├── PowerChart.tsx      瞬時電力グラフ
-│   │       │   └── DailySummary.tsx    日次サマリーカード
+│   │       │   └── DailySummary.tsx    期間サマリーカード
 │   │       └── hooks/
 │   │           └── usePowerData.ts     Workers API フック
 │   └── workers/                 Cloudflare Workers
@@ -181,6 +181,9 @@ vp check            # 型チェック + lint + フォーマット
 | メソッド | パス                           | 説明                                          |
 | -------- | ------------------------------ | --------------------------------------------- |
 | `GET`    | `/api/power/recent?minutes=60` | 直近 N 分の電力ログ（UTC 保存、そのまま返却） |
+| `GET`    | `/api/power/range?from&to`     | 任意 UTC 範囲の電力ログ                       |
+| `GET`    | `/api/summary/recent?minutes=` | 直近 N 分のサマリー（ピーク・平均・kWh）      |
+| `GET`    | `/api/summary/range?from&to`   | 任意 UTC 範囲のサマリー                       |
 | `GET`    | `/api/summary/:date`           | 日次サマリー（date は JST 日付 `yyyy-MM-dd`） |
 | `POST`   | `/api/export/daily`            | 指定日（JST）の CSV を R2 へ保存              |
 | `GET`    | `/dev/collect` ※開発専用       | 即時データ収集（本番 Workers には存在しない） |
@@ -215,8 +218,8 @@ vp run test -r
 ```
 
 ```
-✅ apps/workers    66 tests  (collector / API / export)
-✅ apps/dashboard   9 tests  (PowerChart / DailySummary)
+✅ apps/workers    74 tests  (collector / API / export)
+✅ apps/dashboard  24 tests  (PowerChart / DailySummary)
 ```
 
 ## ドキュメント

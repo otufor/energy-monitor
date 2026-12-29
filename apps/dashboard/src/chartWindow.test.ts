@@ -4,6 +4,7 @@ import {
   isLive,
   isFreeMode,
   rangeQuery,
+  summaryQuery,
   goBack,
   goForward,
   goLive,
@@ -22,7 +23,24 @@ describe("chartWindow", () => {
     const w = createChartWindow();
     expect(isLive(w)).toBe(true);
     expect(rangeQuery(w)).toBeNull();
+    expect(summaryQuery(w)).toEqual({ kind: "recent", minutes: 60 });
     expect(chartTitle(w)).toBe("瞬時電力（直近1時間）");
+  });
+
+  it("履歴・任意範囲のサマリーは range になる", () => {
+    const anchored = goBack(createChartWindow(60), NOW);
+    expect(summaryQuery(anchored)).toEqual({
+      kind: "range",
+      from: new Date(NOW - 120 * 60_000).toISOString(),
+      to: new Date(NOW - 60 * 60_000).toISOString(),
+    });
+
+    const freed = commitRange(createChartWindow(), [NOW - 2000, NOW]);
+    expect(summaryQuery(freed)).toEqual({
+      kind: "range",
+      from: new Date(NOW - 2000).toISOString(),
+      to: new Date(NOW).toISOString(),
+    });
   });
 
   it("goBack はライブから period だけ過去のアンカーになる", () => {

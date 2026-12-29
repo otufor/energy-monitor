@@ -1,9 +1,25 @@
-import { todayJstDateString } from "@energy-monitor/types";
-import { useDailySummary } from "../hooks/usePowerData";
+import { useMemo } from "react";
+import { dailySummaryFromLogs } from "@energy-monitor/types";
+import { useRecentPower, usePowerRange } from "../hooks/usePowerData";
+import { summaryQuery, type ChartWindow } from "../chartWindow";
 
-export const DailySummary = () => {
-  const today = todayJstDateString();
-  const { data } = useDailySummary(today);
+/** apps/workers/cloudflare.config.ts の COST_PER_KWH 既定と同じ。期間サマリーのクライアント集計に使う */
+const COST_PER_KWH = 30;
+
+export const DailySummary = ({ chartWin }: { chartWin: ChartWindow }) => {
+  const query = summaryQuery(chartWin);
+  const live = query.kind === "recent";
+  const { data: recent } = useRecentPower(chartWin.periodMinutes, false, live);
+  const { data: ranged } = usePowerRange(
+    query.kind === "range" ? query.from : "",
+    query.kind === "range" ? query.to : "",
+    !live,
+  );
+  const logs = live ? recent : ranged;
+  const data = useMemo(
+    () => (logs?.length ? dailySummaryFromLogs("period", logs, COST_PER_KWH) : undefined),
+    [logs],
+  );
 
   // Tailwind は静的解析でクラス名を収集するため、`bg-${color}-50` のように
   // 組み立てたクラスは CSS に出力されない。必ずリテラルで持つこと。

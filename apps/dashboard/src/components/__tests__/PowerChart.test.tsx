@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import "../../test/setup";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PowerChart } from "../PowerChart";
 import { mockPowerLogs } from "../../test/mocks";
+import { createChartWindow, type ChartWindow } from "../../chartWindow";
+import { useState } from "react";
 
 vi.mock("../../hooks/usePowerData", () => ({
   useRecentPower: vi.fn(),
@@ -32,6 +34,11 @@ vi.mock("recharts", () => ({
 
 import { useRecentPower, usePowerRange, useMonitorConfig } from "../../hooks/usePowerData";
 
+const ChartHarness = () => {
+  const [chartWin, setChartWin] = useState<ChartWindow>(createChartWindow);
+  return <PowerChart chartWin={chartWin} setChartWin={setChartWin} />;
+};
+
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
 );
@@ -55,7 +62,7 @@ describe("PowerChart", () => {
       isLoading: true,
     } as ReturnType<typeof useRecentPower>);
 
-    const { container } = render(<PowerChart />, { wrapper });
+    const { container } = render(<ChartHarness />, { wrapper });
     expect(container.querySelector(".animate-pulse")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "1ヶ月" })).toBeInTheDocument();
   });
@@ -66,7 +73,7 @@ describe("PowerChart", () => {
       isLoading: false,
     } as ReturnType<typeof useRecentPower>);
 
-    render(<PowerChart />, { wrapper });
+    render(<ChartHarness />, { wrapper });
 
     expect(screen.getByText("瞬時電力（直近1時間）")).toBeInTheDocument();
     expect(screen.getByTestId("area-chart")).toBeInTheDocument();
@@ -79,7 +86,7 @@ describe("PowerChart", () => {
       isError: false,
     } as unknown as ReturnType<typeof useRecentPower>);
 
-    render(<PowerChart />, { wrapper });
+    render(<ChartHarness />, { wrapper });
     expect(screen.getByText("この期間の計測データがありません")).toBeInTheDocument();
   });
 
@@ -89,7 +96,7 @@ describe("PowerChart", () => {
       isLoading: false,
     } as ReturnType<typeof useRecentPower>);
 
-    render(<PowerChart />, { wrapper });
+    render(<ChartHarness />, { wrapper });
 
     await userEvent.click(screen.getByRole("button", { name: "3時間" }));
     expect(screen.getByText("瞬時電力（直近3時間）")).toBeInTheDocument();
@@ -107,7 +114,7 @@ describe("PowerChart", () => {
       isLoading: false,
     } as ReturnType<typeof useRecentPower>);
 
-    render(<PowerChart />, { wrapper });
+    render(<ChartHarness />, { wrapper });
 
     const checkbox = screen.getByRole("checkbox", { name: "自動更新" });
     expect(checkbox).not.toBeChecked();
@@ -119,7 +126,7 @@ describe("PowerChart", () => {
       isLoading: false,
     } as ReturnType<typeof useRecentPower>);
 
-    render(<PowerChart />, { wrapper });
+    render(<ChartHarness />, { wrapper });
 
     const checkbox = screen.getByRole("checkbox", { name: "自動更新" });
     await userEvent.click(checkbox);
@@ -139,7 +146,7 @@ describe("PowerChart", () => {
       isError: false,
     } as ReturnType<typeof usePowerRange>);
 
-    render(<PowerChart />, { wrapper });
+    render(<ChartHarness />, { wrapper });
 
     const nowBtn = screen.getByRole("button", { name: "現在" });
     expect(nowBtn).toBeDisabled();
@@ -152,6 +159,62 @@ describe("PowerChart", () => {
       expect.any(String),
       expect.any(String),
       true,
+    );
+  });
+
+  describe("ホイール操作", () => {
+    beforeEach(() => {
+      // API と同じ UTC 表記。ズーム範囲の計算に有効な時刻が要る
+      const data = mockPowerLogs.map((l) => ({
+        ...l,
+        ts: l.ts.replace("T", " ").replace("Z", ""),
+      }));
+      const loaded = { data, isLoading: false, isError: false };
+      vi.mocked(useRecentPower).mockReturnValue(loaded as ReturnType<typeof useRecentPower>);
+      vi.mocked(usePowerRange).mockReturnValue(loaded as ReturnType<typeof usePowerRange>);
+    });
+
+    it("拡大して操作を止めると任意範囲として確定する", async () => {
+      render(<ChartHarness />, { wrapper });
+      fireEvent.wheel(screen.getByTestId("area-chart"), { deltaY: -100 });
+
+      expect(await screen.findByRole("heading", { name: /任意/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "現在" })).toBeEnabled();
+    });
+
+    it("再描画より速く続けて回しても、回した回数だけ拡大する", async () => {
+      const zoomedRange = async (dispatch: (chart: HTMLElement) => void) => {
+        const { unmount } = render(<ChartHarness />, { wrapper });
+        dispatch(screen.getByTestId("area-chart"));
+        await screen.findByRole("heading", { name: /任意/ });
+        const [from, to] = vi.mocked(usePowerRange).mock.lastCall!;
+        unmount();
+        return Date.parse(to) - Date.parse(from);
+      };
+      const wheel = () => new WheelEvent("wheel", { deltaY: -100, bubbles: true });
+
+      const once = await zoomedRange((chart) => act(() => void chart.dispatchEvent(wheel())));
+      const twice = await zoomedRange((chart) =>
+        act(() => {
+          chart.dispatchEvent(wheel());
+          chart.dispatchEvent(wheel());
+        }),
+      );
+
+      expect(twice / once).toBeCloseTo(0.8);
+    });
+
+    it.each(["範囲リセット", "24時間", "← 前"])(
+      "確定する前に「%s」を押すと、拡大した範囲は後から適用されない",
+      async (name) => {
+        render(<ChartHarness />, { wrapper });
+        fireEvent.wheel(screen.getByTestId("area-chart"), { deltaY: -100 });
+        fireEvent.click(screen.getByRole("button", { name }));
+
+        await expect(
+          screen.findByRole("heading", { name: /任意/ }, { timeout: 500 }),
+        ).rejects.toThrow();
+      },
     );
   });
 });

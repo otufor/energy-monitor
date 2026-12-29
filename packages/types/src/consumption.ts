@@ -1,4 +1,5 @@
 import type { DailySummary, PowerLog } from "./models";
+import { peakWatts } from "./peak";
 
 /**
  * 積算値が maxCount のどれだけ近くまで来ていたら「一周した」とみなすかの比率。
@@ -70,12 +71,13 @@ const roundTo = (value: number, digits: number): number => {
 };
 
 /**
- * 1 日分の power_log から DailySummary を組み立てる。
+ * 期間分の power_log から DailySummary を組み立てる。
  * 行が無ければ null（呼び出し側が 404 にする）。
+ * バケット行では peak に watts_max を使う。
  */
 export function dailySummaryFromLogs(
   date: string,
-  logs: Pick<PowerLog, "ts" | "watts" | "cum_raw" | "cum_kwh">[],
+  logs: Pick<PowerLog, "ts" | "watts" | "watts_max" | "cum_raw" | "cum_kwh">[],
   costPerKwh: number,
 ): DailySummary | null {
   if (logs.length === 0) return null;
@@ -84,14 +86,14 @@ export function dailySummaryFromLogs(
   let wattSum = 0;
   for (const row of logs) {
     wattSum += row.watts;
-    if (row.watts > peak.watts) peak = row;
+    if (peakWatts(row) > peakWatts(peak)) peak = row;
   }
 
   const total_kwh = roundTo(periodConsumptionKwh(logs), 3);
   return {
     date,
     total_kwh,
-    peak_watts: peak.watts,
+    peak_watts: peakWatts(peak),
     peak_time: peak.ts,
     avg_watts: roundTo(wattSum / logs.length, 1),
     cost_yen: Math.round(total_kwh * costPerKwh),

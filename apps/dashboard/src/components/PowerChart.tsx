@@ -19,7 +19,6 @@ import {
   chartTitle,
   clearFree,
   commitRange,
-  createChartWindow,
   goBack,
   goForward,
   goLive,
@@ -36,8 +35,13 @@ import {
 /** プロット領域を Recharts から取得できるまでのあいだ仮定する Y 軸幅 (px) */
 const FALLBACK_Y_AXIS_WIDTH = 60;
 
-export const PowerChart = () => {
-  const [chartWin, setChartWin] = useState<ChartWindow>(createChartWindow);
+export const PowerChart = ({
+  chartWin,
+  setChartWin,
+}: {
+  chartWin: ChartWindow;
+  setChartWin: React.Dispatch<React.SetStateAction<ChartWindow>>;
+}) => {
   const [viewDomain, setViewDomain] = useState<TimeRange | null>(null);
   const dragRef = useRef<{ startX: number; startDomain: TimeRange } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -69,6 +73,15 @@ export const PowerChart = () => {
   const data = live ? recentData : rangeData;
   const isLoading = live ? recentLoading : rangeLoading;
   const isError = live ? recentError : rangeError;
+
+  // 再描画で参照が変わると ChartBody のホイール effect が張り直され、確定待ちのタイマーが消える
+  const handleCommitRange = useCallback(
+    (range: TimeRange) => {
+      setChartWin((w) => commitRange(w, range));
+      setViewDomain(null);
+    },
+    [setChartWin],
+  );
 
   const title = useMemo(() => chartTitle(chartWin), [chartWin]);
   const chartData = useMemo(
@@ -174,10 +187,7 @@ export const PowerChart = () => {
           freeRange={chartWin.freeRange}
           viewDomain={viewDomain}
           setViewDomain={setViewDomain}
-          onCommitRange={(range) => {
-            setChartWin((w) => commitRange(w, range));
-            setViewDomain(null);
-          }}
+          onCommitRange={handleCommitRange}
           isDragging={isDragging}
           setIsDragging={setIsDragging}
           threshold={threshold}
@@ -255,6 +265,15 @@ const ChartBody = ({
   }, [currentDomain]);
 
   const wheelCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelWheelCommit = useCallback(() => {
+    if (wheelCommitTimerRef.current !== null) clearTimeout(wheelCommitTimerRef.current);
+    wheelCommitTimerRef.current = null;
+  }, []);
+
+  // リセットや期間変更で表示範囲が破棄されたら、確定待ちのズームも捨てる
+  useEffect(() => {
+    if (viewDomain === null) cancelWheelCommit();
+  }, [viewDomain, cancelWheelCommit]);
 
   useEffect(() => {
     const el = chartWrapperRef.current;
@@ -267,8 +286,9 @@ const ChartBody = ({
       const plotLeft = rect.left + plotX;
       const ratio = Math.max(0, Math.min(1, (e.clientX - plotLeft) / plotWidth));
       const newDomain = zoomDomain(domain, ratio, e.deltaY > 0);
+      currentDomainRef.current = () => newDomain; // 再描画前に届く次のホイールも、この範囲から拡大する
       setViewDomain(newDomain);
-      if (wheelCommitTimerRef.current !== null) clearTimeout(wheelCommitTimerRef.current);
+      cancelWheelCommit();
       wheelCommitTimerRef.current = setTimeout(() => {
         onCommitRange(newDomain);
         wheelCommitTimerRef.current = null;
@@ -277,15 +297,16 @@ const ChartBody = ({
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       el.removeEventListener("wheel", onWheel);
-      if (wheelCommitTimerRef.current !== null) clearTimeout(wheelCommitTimerRef.current);
+      cancelWheelCommit();
     };
-  }, [getPlotArea, chartWrapperRef, onCommitRange, setViewDomain]);
+  }, [getPlotArea, chartWrapperRef, onCommitRange, setViewDomain, cancelWheelCommit]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!dragRef.current) return;
       const dx = e.clientX - dragRef.current.startX;
       if (Math.abs(dx) < 3 && !isDragging) return;
+      cancelWheelCommit(); // ドラッグの終了時に確定する
       setIsDragging(true);
       setViewDomain(panDomain(dragRef.current.startDomain, dx, getPlotArea().width));
     };
@@ -308,6 +329,7 @@ const ChartBody = ({
     onCommitRange,
     setViewDomain,
     setIsDragging,
+    cancelWheelCommit,
   ]);
 
   useEffect(() => {
@@ -408,12 +430,10 @@ const ThresholdLineInner = ({
   const yInverseScale = useYAxisInverseScale();
   const plotArea = usePlotArea();
 
-  if (yInverseScale) {
-    yInverseScaleRef.current = yInverseScale as (px: number) => unknown;
-  }
-  if (plotArea) {
-    plotAreaRef.current = { x: plotArea.x, width: plotArea.width };
-  }
+  useEffect(() => {
+    if (yInverseScale) yInverseScaleRef.current = yInverseScale as (px: number) => unknown;
+    if (plotArea) plotAreaRef.current = { x: plotArea.x, width: plotArea.width };
+  }, [yInverseScale, yInverseScaleRef, plotArea, plotAreaRef]);
 
   if (!yScale || !plotArea) return null;
 
