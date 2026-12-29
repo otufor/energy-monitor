@@ -12,7 +12,7 @@ jobs:
   deploy-dashboard:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Setup Vite+
         uses: ./.github/actions/setup-vp
       - name: Format / lint / typecheck

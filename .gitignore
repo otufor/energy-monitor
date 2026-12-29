@@ -38,3 +38,4 @@ notebooks/output/
 .playwright-cli/
 .venv/
 __pycache__/
+.vitest/
