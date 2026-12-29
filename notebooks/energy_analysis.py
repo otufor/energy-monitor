@@ -195,7 +195,6 @@ def _(api_key, api_url, datetime, json, jst, minutes_slider, mo, report_date, ur
             |--------|-------|
             | Timestamp (UTC) | `{latest.get('ts', '-')}` |
             | Power | **{latest.get('watts', 0):.0f} W** |
-            | Current | **{latest.get('ampere', 0):.1f} A** |
             | Cumulative | **{latest.get('cum_kwh', 0):.1f} kWh** |
             """
         )
@@ -226,26 +225,6 @@ def _(alt, chart_data, mo):
     )
 
     mo.ui.altair_chart(power_chart)
-    return
-
-
-@app.cell
-def _(alt, chart_data, mo):
-    if not chart_data:
-        mo.stop(True)
-
-    ampere_chart = (
-        alt.Chart(alt.Data(values=chart_data))
-        .mark_line(color="#e07b39")
-        .encode(
-            x=alt.X("ts_jst:T", title="Time (JST)"),
-            y=alt.Y("ampere:Q", title="Ampere"),
-            tooltip=[alt.Tooltip("ts_jst:T", format="%m-%d %H:%M"), "ampere:Q"],
-        )
-        .properties(width="container", height=250, title="Current (A) over time")
-    )
-
-    mo.ui.altair_chart(ampere_chart)
     return
 
 
