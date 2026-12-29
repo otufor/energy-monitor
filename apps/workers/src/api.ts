@@ -75,9 +75,12 @@ const RAW_COLUMNS = "ts, watts, ampere, cum_raw, cum_kwh";
  * watts は平均だが、ピークこそがこのプロダクトの主信号（高負荷イベントの
  * 原因究明）なので、平均で潰さずに watts_max を別フィールドで併せて返す。
  * cum_raw / cum_kwh は単調増加カウンターなので MAX が正しい。
+ *
+ * D1 は JS の数値を REAL として bind する。CAST しないと割り算の端数が残り、
+ * 1 行ずつ別のバケットになって間引かれない。
  */
 const BUCKET_COLUMNS = `
-  datetime((CAST(strftime('%s', ts) AS INTEGER) / ?) * ?, 'unixepoch') AS ts,
+  datetime((CAST(strftime('%s', ts) AS INTEGER) / CAST(? AS INTEGER)) * ?, 'unixepoch') AS ts,
   ROUND(AVG(watts), 1)  AS watts,
   MAX(watts)            AS watts_max,
   ROUND(AVG(ampere), 2) AS ampere,
@@ -133,7 +136,7 @@ const preparePowerQuery = (
           `SELECT ${BUCKET_COLUMNS}
      FROM power_log
      WHERE ${whereSql}
-     GROUP BY CAST(strftime('%s', ts) AS INTEGER) / ?
+     GROUP BY CAST(strftime('%s', ts) AS INTEGER) / CAST(? AS INTEGER)
      ORDER BY ts ASC`,
         )
         .bind(bucket, bucket, ...whereBinds, bucket);

@@ -220,7 +220,7 @@ vp run -r test
 ```
 
 ```
-✅ apps/workers    74 tests  (collector / API / export)
+✅ apps/workers    83 tests  (collector / API / export)
 ✅ apps/dashboard  29 tests  (PowerChart / DailySummary)
 ```
 
