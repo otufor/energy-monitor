@@ -30,7 +30,7 @@ jobs:
           enable-cache: false
 
       - name: Install marimo
-        run: uv tool install marimo --with altair --with pandas --with pyarrow
+        run: uv tool install marimo==0.26.1 --with altair --with pandas --with pyarrow
 
       - name: Export WASM notebooks
         run: |

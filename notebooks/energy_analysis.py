@@ -17,6 +17,7 @@ app = marimo.App(width="medium")
 async def _():
     import json
     import os
+    import sys
     import urllib.request
     from datetime import datetime, timedelta, timezone
     from pathlib import Path
@@ -48,9 +49,15 @@ async def _():
         return loaded
 
     notebook_env = load_notebook_env()
+    # 公開版（WASM）からは localhost に接続できないため、本番の Workers を既定にする
+    fallback_api_url = (
+        "https://energy-monitor-workers.mh076144.workers.dev"
+        if sys.platform == "emscripten"
+        else "http://localhost:8787"
+    )
     default_api_url = os.environ.get(
         "MARIMO_WORKERS_API_URL",
-        notebook_env.get("MARIMO_WORKERS_API_URL", "http://localhost:8787"),
+        notebook_env.get("MARIMO_WORKERS_API_URL", fallback_api_url),
     )
     default_api_key = os.environ.get(
         "MARIMO_API_KEY",
@@ -148,7 +155,7 @@ def _(api_key, api_url, json, minutes_slider, mo, urllib):
 
     if isinstance(recent_data, list) and recent_data:
         latest = recent_data[-1]
-        mo.md(
+        latest_view = mo.md(
             f"""
             ## Latest Reading
 
@@ -161,11 +168,12 @@ def _(api_key, api_url, json, minutes_slider, mo, urllib):
             """
         )
     else:
-        mo.callout(
+        latest_view = mo.callout(
             mo.md(f"No data - check API URL or API key.\n\n`{recent_data}`"),
             kind="warn",
         )
 
+    latest_view
     return fetch_json, recent_data
 
 
@@ -222,9 +230,9 @@ def _(date_picker, fetch_json, mo):
     summary = fetch_json(f"/api/summary/{date_picker.value}")
 
     if "error" in summary or not summary:
-        mo.callout(mo.md(f"No summary data: `{summary}`"), kind="warn")
+        summary_view = mo.callout(mo.md(f"No summary data: `{summary}`"), kind="warn")
     else:
-        mo.md(
+        summary_view = mo.md(
             f"""
             ## Daily Summary - {date_picker.value}
 
@@ -237,6 +245,8 @@ def _(date_picker, fetch_json, mo):
             | Estimated cost | **Yen {summary.get('cost_yen', 0):.0f}** |
             """
         )
+
+    summary_view
     return
 
 
