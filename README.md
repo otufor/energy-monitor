@@ -29,8 +29,10 @@ GitHub Actions (毎朝 6 時)
 - **リアルタイム監視** — 瞬時電力・積算電力量を毎分取得
 - **ダッシュボード** — 直近 60 分の電力グラフ・日次サマリー（消費 kWh・ピーク・電気代概算）
 - **日次レポート** — Jupyter Notebook で自動生成、Cloudflare Pages で公開
-- **アラート通知** — 閾値超過時に LINE Notify で通知
+- **アラート通知** — 閾値超過時に LINE Notify で通知（**現在停止中**: 後述）
 - **オーバーフロー検知** — 積算カウンタのリセットを自動検知・通知
+
+> **注意**: LINE Notify は 2025-03-31 でサービス終了しました。現状 `LINE_TOKEN` を設定しても通知は届きません（送信失敗はログに記録されるだけで、データ収集には影響しません）。通知が必要な場合は LINE Messaging API 等への移行が必要です。
 
 ## 技術スタック
 
@@ -55,7 +57,7 @@ energy-monitor/
 │   │   └── src/
 │   │       ├── components/
 │   │       │   ├── PowerChart.tsx      瞬時電力グラフ
-│   │       │   └── DailySummary.tsx    日次サマリーカード
+│   │       │   └── DailySummary.tsx    期間サマリーカード
 │   │       └── hooks/
 │   │           └── usePowerData.ts     Workers API フック
 │   └── workers/                 Cloudflare Workers
@@ -65,7 +67,7 @@ energy-monitor/
 │           ├── index.ts                エントリポイント
 │           └── schema.sql              D1 テーブル定義
 ├── packages/
-│   └── types/                   共通型定義・unitFactor ユーティリティ
+│   └── types/                   共通型・期間消費電力量・JST day・高負荷閾値
 ├── notebooks/                   Jupyter 解析ノートブック
 ├── scripts/
 │   └── upload_r2.py             R2 アップロードスクリプト
@@ -79,7 +81,7 @@ energy-monitor/
 
 ### 前提条件
 
-- Node.js 22 以上 / Vite+ (`vp`) インストール済み
+- Node.js 22.19 以上 / Vite+ (`vp`) インストール済み
 - Cloudflare アカウント
 - Nature Remo E2 Lite + Nature Remo アカウント（アクセストークン取得済み）
 
@@ -121,8 +123,7 @@ MARIMO_API_KEY=<必要な場合だけ設定>
 ### 3. D1 ローカル DB 初期化
 
 ```bash
-cd apps/workers
-npx wrangler d1 execute energy-db --local --file=src/schema.sql
+vp run workers#db:init
 ```
 
 ### 4. 起動
@@ -135,7 +136,7 @@ vp run workers#dev:all
 vp run dashboard#dev
 ```
 
-`workers#dev:all` は wrangler dev と cron トリガースクリプトを並列起動する。
+`workers#dev:all` は `cf dev` と cron トリガースクリプトを並列起動する。
 Ctrl+C で両方終了する。
 
 ### 5. データ収集の即時テスト
@@ -152,25 +153,28 @@ curl http://localhost:8787/dev/collect
 詳細は [docs/setup.md](./docs/setup.md) を参照。
 
 ```bash
-# D1 / R2 作成 → wrangler.toml に database_id を記入後:
-wrangler secret put NATURE_TOKEN
-wrangler secret put LINE_TOKEN
-wrangler secret put API_KEY
+# D1 / R2 作成 → apps/workers/cloudflare.config.ts に database_id を記入後:
+cd apps/workers
+vp exec cf auth login
 
-# Workers デプロイ
+# Workers デプロイ（secret は Worker がないと登録できないため先に行う）
 vp run workers#deploy
+vp exec cf workers secrets update NATURE_TOKEN --worker energy-monitor-workers --type secret_text
+vp exec cf workers secrets update LINE_TOKEN --worker energy-monitor-workers --type secret_text
+vp exec cf workers secrets update API_KEY --worker energy-monitor-workers --type secret_text
+cd ../..
 
-# Dashboard ビルド & Pages デプロイ
-vp build --filter dashboard
-wrangler pages deploy apps/dashboard/dist --project-name energy-monitor
+# Dashboard ビルド & Pages デプロイ（cf は Pages 非対応のため wrangler を使う）
+vp run dashboard#build
+vp exec wrangler pages deploy apps/dashboard/dist --project-name energy-monitor
 ```
 
 ## 開発コマンド
 
 ```bash
 vp install          # 依存関係インストール
-vp run test -r      # 全テスト実行
-vp run build -r     # 全パッケージビルド
+vp run -r test      # 全テスト実行
+vp run -r build     # 全パッケージビルド
 vp check            # 型チェック + lint + フォーマット
 ```
 
@@ -179,6 +183,9 @@ vp check            # 型チェック + lint + フォーマット
 | メソッド | パス                           | 説明                                          |
 | -------- | ------------------------------ | --------------------------------------------- |
 | `GET`    | `/api/power/recent?minutes=60` | 直近 N 分の電力ログ（UTC 保存、そのまま返却） |
+| `GET`    | `/api/power/range?from&to`     | 任意 UTC 範囲の電力ログ                       |
+| `GET`    | `/api/summary/recent?minutes=` | 直近 N 分のサマリー（ピーク・平均・kWh）      |
+| `GET`    | `/api/summary/range?from&to`   | 任意 UTC 範囲のサマリー                       |
 | `GET`    | `/api/summary/:date`           | 日次サマリー（date は JST 日付 `yyyy-MM-dd`） |
 | `POST`   | `/api/export/daily`            | 指定日（JST）の CSV を R2 へ保存              |
 | `GET`    | `/dev/collect` ※開発専用       | 即時データ収集（本番 Workers には存在しない） |
@@ -209,13 +216,12 @@ Nature Remo API から取得する主な ECHONET Lite プロパティ：
 ## テスト
 
 ```bash
-vp run test -r
+vp run -r test
 ```
 
 ```
-✅ apps/workers    24 tests  (collector / API)
-✅ apps/dashboard   5 tests  (PowerChart / DailySummary)
-✅ packages/utils   1 test
+✅ apps/workers    74 tests  (collector / API / export)
+✅ apps/dashboard  29 tests  (PowerChart / DailySummary)
 ```
 
 ## ドキュメント
@@ -229,15 +235,15 @@ vp run test -r
 
 ## 環境変数
 
-| 名前                     | 設定先             | 説明                                         |
-| ------------------------ | ------------------ | -------------------------------------------- |
-| `NATURE_TOKEN`           | wrangler secret    | Nature Remo API アクセストークン（必須）     |
-| `LINE_TOKEN`             | wrangler secret    | LINE Notify トークン（空の場合は通知しない） |
-| `API_KEY`                | wrangler secret    | 書き込み系 API と `/dev/collect` の認証キー  |
-| `COST_PER_KWH`           | wrangler.toml vars | 電気代単価（円/kWh）。デフォルト `30`        |
-| `ALERT_THRESHOLD_WATTS`  | wrangler.toml vars | アラート閾値（W）。デフォルト `3000`         |
-| `VITE_WORKERS_API_URL`   | .env.local         | Dashboard が参照する Workers URL             |
-| `MARIMO_WORKERS_API_URL` | notebooks/.env     | marimo notebook が参照する Workers URL       |
-| `MARIMO_API_KEY`         | notebooks/.env     | marimo notebook が使う API キー              |
+| 名前                     | 設定先               | 説明                                                           |
+| ------------------------ | -------------------- | -------------------------------------------------------------- |
+| `NATURE_TOKEN`           | Workers secret       | Nature Remo API アクセストークン（必須）                       |
+| `LINE_TOKEN`             | Workers secret       | LINE Notify トークン（サービス終了済み・空の場合は通知しない） |
+| `API_KEY`                | Workers secret       | 書き込み系 API と `/dev/collect` の認証キー                    |
+| `COST_PER_KWH`           | cloudflare.config.ts | 電気代単価（円/kWh）。デフォルト `30`                          |
+| `ALERT_THRESHOLD_WATTS`  | cloudflare.config.ts | アラート閾値（W）。デフォルト `3000`                           |
+| `VITE_WORKERS_API_URL`   | .env.local           | Dashboard が参照する Workers URL                               |
+| `MARIMO_WORKERS_API_URL` | notebooks/.env       | marimo notebook が参照する Workers URL                         |
+| `MARIMO_API_KEY`         | notebooks/.env       | marimo notebook が使う API キー                                |
 
 センシティブな値は `apps/workers/.dev.vars`、Cloudflare Workers Secrets、GitHub Secrets に保存し、`.env` には公開して問題ない値だけを置く。

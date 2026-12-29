@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-vp
+
+      - name: Format / lint / typecheck
+        run: vp check
+
+      - name: Test (types)
+        run: vp run @energy-monitor/types#test
+
+      - name: Test (workers)
+        run: vp run workers#test
+
+      - name: Test (dashboard)
+        run: vp run dashboard#test
+
+      - name: Build (dashboard)
+        run: vp run dashboard#build
+
+      # Tailwind は静的解析でクラス名を収集するため、動的に組み立てたクラスは
+      # DOM 上は正しく見えても CSS に出力されない。成果物を直接検査する。
+      - name: Verify dashboard CSS
+        run: node scripts/verify-dashboard-css.mjs

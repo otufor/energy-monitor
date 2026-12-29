@@ -52,18 +52,19 @@ EPC が未設定の場合は `0x01`（0.1 kWh）をデフォルト値として�
 
 ## 消費電力量の差分計算
 
-ある期間の消費電力量は積算値の差分で求める。
+ある期間の消費電力量は、連続する積算点の差分を **wrap 込み**で足した値である（期間消費電力量）。
+`MAX(cum_kwh) - MIN(cum_kwh)` は一周した日に大きく壊れる。負の差分を捨てるだけでも一周分が欠ける。
 
-```
-消費電力量 = cum_kwh(終了時刻) - cum_kwh(開始時刻)
-```
+実装は `@energy-monitor/types` の `periodConsumptionKwh` / `dailySummaryFromLogs`。
+一周は `(maxCount + 1) - prev + current` を生カウンタの進みとし、単位係数を掛けて kWh にする。
+上限付近でない減少は anomaly として 0 にする。
 
-例（1 日分）:
-
-```sql
-SELECT ROUND(MAX(cum_kwh) - MIN(cum_kwh), 3) AS total_kwh
-FROM power_log
-WHERE ts LIKE '2025-01-01%'
+```ts
+periodConsumptionKwh([
+  { cum_raw: 999990, cum_kwh: 99999 },
+  { cum_raw: 10, cum_kwh: 1 },
+]);
+// => 2.0  （単位 0.1 kWh のとき）
 ```
 
 ## オーバーフロー処理
@@ -75,15 +76,14 @@ WHERE ts LIKE '2025-01-01%'
 
 ### 実装方針
 
-1. DB に保存する際に直前の `cum_raw` と比較する
-2. 現在値 < 直前値 の場合はオーバーフローとみなし LINE 通知する
-3. Jupyter での月次・日次解析時は差分が負になるレコードを除外する
+1. `classifyCumDecrease` で一周と異常減少を分ける
+2. 期間消費電力量は `periodConsumptionKwh` が wrap を足し、anomaly を 0 にする
+3. collector の通知も同じ分類を使う
 
 ```python
-# Jupyter での差分計算例（オーバーフロー考慮）
-df["delta_kwh"] = df["cum_kwh"].diff()
-df = df[df["delta_kwh"] >= 0]  # オーバーフロー行を除外
-daily_kwh = df["delta_kwh"].sum()
+# notebook も同じ分類を使う（clip や行の除外では一周分が欠ける）
+delta = sample_delta_kwh(prev_raw, prev_kwh, curr_raw, curr_kwh)
+daily_kwh = sum(delta)
 ```
 
 ## アプライアンス type 値

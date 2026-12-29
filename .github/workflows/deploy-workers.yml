@@ -12,12 +12,18 @@ jobs:
   deploy-workers:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1
-        with:
-          cache: true
-          node-version: 22
-      - run: vp run workers#deploy
+        uses: ./.github/actions/setup-vp
+      - name: Format / lint / typecheck
+        run: vp check
+
+      - name: Test (workers)
+        run: vp run workers#test
+
+      # ダッシュボードで変数を編集した後でも止めない。変数と secret は keep_bindings で残る。
+      - run: vp run workers#deploy --force
         env:
+          CF_SEND_TELEMETRY: "false"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}

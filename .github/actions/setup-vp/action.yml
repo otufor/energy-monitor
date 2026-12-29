@@ -1,0 +1,20 @@
+name: Setup Vite+
+description: >
+  Vite+ ツールチェーンを取得してキャッシュを有効にする。
+  ci / deploy-dashboard / deploy-workers が同じ設定を使うため、
+  setup-vp や Node のバージョン更新をここ 1 箇所で済ませる。
+
+inputs:
+  node-version:
+    description: 使用する Node のバージョン
+    required: false
+    default: "22"
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Vite+
+      uses: voidzero-dev/setup-vp@v1.23.3
+      with:
+        cache: true
+        node-version: ${{ inputs.node-version }}

@@ -1,6 +1,7 @@
 node_modules/
 .wrangler/
 apps/workers/.wrangler/
+.cloudflare/
 .agents/
 .claude/
 .playwright/

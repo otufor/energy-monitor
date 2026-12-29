@@ -1,3 +1,22 @@
+/**
+ * 公開する marimo notebook。
+ * ハブのリンク・末尾スラッシュへのリダイレクト・アセット配信がすべて
+ * ここから導出されるので、notebook の追加はこの配列だけで済む
+ * （wasm への書き出しは .github/workflows/deploy-notebook.yml 側）。
+ */
+const NOTEBOOKS = [
+  {
+    slug: "energy",
+    title: "Energy Analysis",
+    description: "軽量なサマリー分析ノートブック",
+  },
+  {
+    slug: "detailed",
+    title: "Detailed Energy Analysis",
+    description: "期間・曜日・天気相関まで見る詳細分析ノートブック",
+  },
+];
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -70,14 +89,12 @@ export default {
       <h1>Energy Monitor Notebook Hub</h1>
       <p>公開中の marimo notebook を選択してください。</p>
       <div class="links">
-        <a href="/energy/">
-          <div class="title">Energy Analysis</div>
-          <div class="desc">軽量なサマリー分析ノートブック</div>
-        </a>
-        <a href="/detailed/">
-          <div class="title">Detailed Energy Analysis</div>
-          <div class="desc">期間・曜日・天気相関まで見る詳細分析ノートブック</div>
-        </a>
+${NOTEBOOKS.map(
+  (nb) => `        <a href="/${nb.slug}/">
+          <div class="title">${nb.title}</div>
+          <div class="desc">${nb.description}</div>
+        </a>`,
+).join("\n")}
       </div>
     </main>
   </body>
@@ -87,20 +104,13 @@ export default {
       });
     }
 
-    if (path === "/energy") {
-      return Response.redirect(`${url.origin}/energy/`, 308);
-    }
-
-    if (path === "/detailed") {
-      return Response.redirect(`${url.origin}/detailed/`, 308);
-    }
-
-    if (path === "/energy/" || path === "/energy/index.html") {
-      return env.ASSETS.fetch(new Request(`${url.origin}/energy/index.html`, request));
-    }
-
-    if (path === "/detailed/" || path === "/detailed/index.html") {
-      return env.ASSETS.fetch(new Request(`${url.origin}/detailed/index.html`, request));
+    for (const { slug } of NOTEBOOKS) {
+      if (path === `/${slug}`) {
+        return Response.redirect(`${url.origin}/${slug}/`, 308);
+      }
+      if (path === `/${slug}/` || path === `/${slug}/index.html`) {
+        return env.ASSETS.fetch(new Request(`${url.origin}/${slug}/index.html`, request));
+      }
     }
 
     return env.ASSETS.fetch(request);

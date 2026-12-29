@@ -108,10 +108,38 @@ def _(default_api_key, default_api_url, mo):
 
 
 @app.cell
-def _(datetime, mo):
-    today = datetime.now().date().isoformat()
+def _(api_key_input, api_url_input, datetime, json, mo, timedelta, timezone, urllib):
+    today = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+
+    def config_threshold():
+        base = api_url_input.value.rstrip("/")
+        try:
+            parsed = urllib.parse.urlparse(base)
+            if parsed.scheme not in ("http", "https"):
+                return 3000
+            headers = {"Accept": "application/json"}
+            if api_key_input.value:
+                headers["X-Api-Key"] = api_key_input.value
+            request = urllib.request.Request(base + "/api/config", headers=headers)
+            with urllib.request.urlopen(request, timeout=8) as response:
+                data = json.loads(response.read())
+            watts = data.get("alert_threshold_watts")
+            return int(watts) if watts is not None else 3000
+        except Exception:
+            return 3000
+
     start_date_input = mo.ui.date(value=today, label="開始日 (JST)")
     end_date_input = mo.ui.date(value=today, label="終了日 (JST)")
+    start_time_input = mo.ui.text(
+        value="00:00",
+        label="開始時刻 (HH:MM, JST)",
+        full_width=True,
+    )
+    end_time_input = mo.ui.text(
+        value="23:59",
+        label="終了時刻 (HH:MM, JST)",
+        full_width=True,
+    )
     rolling_window_input = mo.ui.slider(
         start=3,
         stop=120,
@@ -130,22 +158,25 @@ def _(datetime, mo):
         start=100,
         stop=10000,
         step=100,
-        value=3000,
+        value=config_threshold(),
         label="高負荷しきい値 (W)",
         full_width=True,
     )
     filter_controls = mo.vstack(
         [
             mo.hstack([start_date_input, end_date_input]),
+            mo.hstack([start_time_input, end_time_input]),
             mo.hstack([rolling_window_input, top_n_input], widths="equal"),
             threshold_input,
         ]
     )
     filter_controls
     return (
+        end_time_input,
         end_date_input,
         rolling_window_input,
         start_date_input,
+        start_time_input,
         threshold_input,
         top_n_input,
     )
@@ -190,10 +221,12 @@ def _(
     api_key_input,
     api_url_input,
     datetime,
+    end_time_input,
     end_date_input,
     json,
     mo,
     start_date_input,
+    start_time_input,
     sys,
     time,
     timedelta,
@@ -214,12 +247,16 @@ def _(
         except Exception:
             return False
 
-    def to_iso_range(date_text: str, end_of_day: bool) -> str:
-        selected = datetime.fromisoformat(date_text).date()
-        selected_time = time(23, 59, 59) if end_of_day else time(0, 0, 0)
+    def parse_jst_datetime(date_text: str, time_text: str) -> str:
+        selected_date = datetime.fromisoformat(date_text).date()
+        normalized_time = time_text.strip()
+        try:
+            parsed_time = datetime.strptime(normalized_time, "%H:%M").time()
+        except ValueError:
+            raise ValueError("時刻は HH:MM 形式で指定してください。")
         return datetime.combine(
-            selected,
-            selected_time,
+            selected_date,
+            time(parsed_time.hour, parsed_time.minute, 0),
             tzinfo=timezone(timedelta(hours=9)),
         ).isoformat()
 
@@ -253,8 +290,21 @@ def _(
     if start_date_input.value > end_date_input.value:
         mo.stop(True, mo.callout("開始日が終了日より後になっています。", kind="warn"))
 
-    from_iso = to_iso_range(start_date_input.value.isoformat(), end_of_day=False)
-    to_iso = to_iso_range(end_date_input.value.isoformat(), end_of_day=True)
+    try:
+        from_iso = parse_jst_datetime(
+            start_date_input.value.isoformat(),
+            start_time_input.value,
+        )
+        to_iso = parse_jst_datetime(
+            end_date_input.value.isoformat(),
+            end_time_input.value,
+        )
+    except ValueError as exc:
+        mo.stop(True, mo.callout(str(exc), kind="warn"))
+
+    if from_iso > to_iso:
+        mo.stop(True, mo.callout("開始日時が終了日時より後になっています。", kind="warn"))
+
     request_path = "/api/power/range?" + urllib.parse.urlencode(
         {
             "from": from_iso,
@@ -272,8 +322,8 @@ def _(
 
             - API URL: `{api_url_input.value.rstrip("/")}`
             - Request Path: `{request_path}`
-            - From (JST): `{start_date_input.value.isoformat()} 00:00:00+09:00`
-            - To (JST): `{end_date_input.value.isoformat()} 23:59:59+09:00`
+            - From (JST): `{from_iso}`
+            - To (JST): `{to_iso}`
             - Runtime: `{sys.platform}`
             """
         )
@@ -334,9 +384,49 @@ def _(
     )
     power_df["delta_kwh"] = power_df["cum_kwh"].diff().clip(lower=0).fillna(0)
 
+    WRAP_THRESHOLD_RATIO = 0.9
+    DEFAULT_CUM_DIGITS = 6
+
+    def infer_max_count(cum_raw: float) -> int:
+        digits = max(DEFAULT_CUM_DIGITS, len(str(abs(int(cum_raw)))))
+        return 10**digits - 1
+
+    def classify_cum_decrease(prev_raw: float, curr_raw: float, max_count: int) -> str:
+        if prev_raw <= curr_raw:
+            return "none"
+        return "wrap" if prev_raw >= max_count * WRAP_THRESHOLD_RATIO else "anomaly"
+
+    def sample_delta_kwh(prev_raw, prev_kwh, curr_raw, curr_kwh) -> float:
+        if prev_raw is None or pd.isna(prev_raw):
+            return 0.0
+        max_count = infer_max_count(prev_raw)
+        kind = classify_cum_decrease(prev_raw, curr_raw, max_count)
+        if kind == "none":
+            return float(curr_kwh - prev_kwh)
+        if kind == "anomaly":
+            return 0.0
+        unit = (prev_kwh / prev_raw) if prev_raw else ((curr_kwh / curr_raw) if curr_raw else 0.0)
+        return ((max_count + 1) - prev_raw + curr_raw) * unit
+
+    prev_raw = power_df["cum_raw"].shift()
+    prev_kwh = power_df["cum_kwh"].shift()
+    power_df["delta_kwh"] = [
+        sample_delta_kwh(pr, pk, cr, ck)
+        for pr, pk, cr, ck in zip(
+            prev_raw, prev_kwh, power_df["cum_raw"], power_df["cum_kwh"], strict=True
+        )
+    ]
+
+    if "watts_max" in power_df.columns:
+        power_df["plot_watts"] = pd.to_numeric(power_df["watts_max"], errors="coerce").fillna(
+            power_df["watts"]
+        )
+    else:
+        power_df["plot_watts"] = power_df["watts"]
+
     threshold_value = threshold_input.value
     load_threshold_watts = float(threshold_value if threshold_value is not None else 3000)
-    power_df["is_high_load"] = power_df["watts"] >= load_threshold_watts
+    power_df["is_high_load"] = power_df["plot_watts"] >= load_threshold_watts
     power_df["high_load_span_minutes"] = power_df["span_minutes_valid"].where(
         power_df["is_high_load"], 0.0
     )

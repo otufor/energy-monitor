@@ -1,18 +1,14 @@
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { cors } from "hono/cors";
+import { previousJstDate } from "@energy-monitor/types";
 import { collector } from "./collector";
 import { powerRouter } from "./api";
+import { exportDailyCsv } from "./export";
+import { DAILY_EXPORT_CRON } from "./cron";
+import type { Env } from "./env";
 
-export interface Env {
-  DB: D1Database;
-  R2: R2Bucket;
-  NATURE_TOKEN: string;
-  LINE_TOKEN: string;
-  COST_PER_KWH: string;
-  ALERT_THRESHOLD_WATTS: string;
-  API_KEY: string;
-  ALLOWED_ORIGINS: string;
-}
+export type { CollectorEnv, Env, ExportEnv } from "./env";
 
 const DEFAULT_ALLOWED_ORIGINS = [
   "http://localhost:5173",
@@ -26,8 +22,23 @@ const isPagesPreviewOrigin = (origin: string) => /^https:\/\/[a-z0-9-]+\.pages\.
 const isAllowedOrigin = (origin: string, allowed: string[]) =>
   allowed.includes(origin) || isPagesPreviewOrigin(origin);
 
+/**
+ * X-Api-Key が env.API_KEY と一致するか判定する。
+ * API_KEY 未設定時は常に false（＝閉じる側に倒す）。
+ *
+ * 保護対象が増えても判定を一箇所に保ち、比較方法を強化したときに
+ * 片方だけ更新して穴が残ることがないようにする。
+ */
+const hasValidApiKey = (c: Context<{ Bindings: Env }>) =>
+  Boolean(c.env.API_KEY) && c.req.header("X-Api-Key") === c.env.API_KEY;
+
 export const createApp = () => {
   const app = new Hono<{ Bindings: Env }>();
+
+  app.onError((err, c) => {
+    console.error(err);
+    return c.json({ error: err instanceof Error ? err.message : "Internal Server Error" }, 500);
+  });
 
   // セキュリティヘッダー
   app.use("*", async (c, next) => {
@@ -58,16 +69,10 @@ export const createApp = () => {
 
   // 読み取り API は公開し、書き込み系だけ API キーで保護する。
   app.use("/api/*", async (c, next) => {
-    if (c.req.method === "OPTIONS") {
+    if (c.req.method === "OPTIONS" || c.req.method === "GET") {
       return next();
     }
-
-    if (c.req.method === "GET") {
-      return next();
-    }
-
-    const key = c.req.header("X-Api-Key");
-    if (!c.env.API_KEY || key !== c.env.API_KEY) {
+    if (!hasValidApiKey(c)) {
       return c.json({ error: "Unauthorized" }, 401);
     }
     return next();
@@ -77,8 +82,7 @@ export const createApp = () => {
 
   // Dev only: manual trigger for scheduled collector (API キー認証必須)
   app.get("/dev/collect", async (c) => {
-    const key = c.req.header("X-Api-Key");
-    if (!c.env.API_KEY || key !== c.env.API_KEY) {
+    if (!hasValidApiKey(c)) {
       return c.json({ error: "Unauthorized" }, 401);
     }
     try {
@@ -95,9 +99,26 @@ export const createApp = () => {
 
 const app = createApp();
 
+/** cron の種類に応じて実行するジョブを振り分ける */
+export async function runScheduled(cron: string, scheduledTime: number, env: Env) {
+  if (cron === DAILY_EXPORT_CRON) {
+    const date = previousJstDate(new Date(scheduledTime));
+    try {
+      const { rows } = await exportDailyCsv(env, date);
+      console.log(`daily export: ${date} (${rows} rows)`);
+    } catch (e) {
+      // アーカイブの失敗で毎分の収集まで巻き込まないよう、ここで握る
+      console.error("daily export failed:", e instanceof Error ? e.message : String(e));
+    }
+    return;
+  }
+
+  await collector(env);
+}
+
 export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(collector(env));
+    ctx.waitUntil(runScheduled(event.cron, event.scheduledTime, env));
   },
 };

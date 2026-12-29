@@ -1,4 +1,4 @@
-import type { PowerLog, DailySummary } from "../../src/types";
+import type { PowerLog, DailySummary } from "@energy-monitor/types";
 
 export const mockPowerLogs: PowerLog[] = [
   { ts: "2025-01-01T00:01:00Z", watts: 800, ampere: 3.5, cum_raw: 1001, cum_kwh: 100.1 },

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * wrangler dev と組み合わせて毎分 /dev/collect を叩くスクリプト。
+ * cf dev と組み合わせて毎分 /dev/collect を叩くスクリプト。
  * Usage: node scripts/trigger-cron.mjs [port]
  */
 import { existsSync, readFileSync } from "node:fs";

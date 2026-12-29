@@ -11,124 +11,87 @@ import {
   useYAxisInverseScale,
   usePlotArea,
 } from "recharts";
-import { format, subMinutes, addMinutes } from "date-fns";
-import { useRecentPower, usePowerRange } from "../hooks/usePowerData";
+import { format } from "date-fns";
+import { DEFAULT_ALERT_THRESHOLD_WATTS, peakWatts, type PowerLog } from "@energy-monitor/types";
+import { useRecentPower, usePowerRange, useMonitorConfig } from "../hooks/usePowerData";
+import {
+  PERIODS,
+  chartTitle,
+  clearFree,
+  commitRange,
+  goBack,
+  goForward,
+  goLive,
+  isFreeMode,
+  isLive,
+  panDomain,
+  rangeQuery,
+  setPeriod,
+  zoomDomain,
+  type ChartWindow,
+  type TimeRange,
+} from "../chartWindow";
 
-const PERIODS = [
-  { label: "30分", value: 30 },
-  { label: "1時間", value: 60 },
-  { label: "3時間", value: 180 },
-  { label: "6時間", value: 360 },
-  { label: "12時間", value: 720 },
-  { label: "24時間", value: 1440 },
-];
+/** プロット領域を Recharts から取得できるまでのあいだ仮定する Y 軸幅 (px) */
+const FALLBACK_Y_AXIS_WIDTH = 60;
 
-export const PowerChart = () => {
-  const [periodMinutes, setPeriodMinutes] = useState(60);
-  const [anchorTime, setAnchorTime] = useState<Date | null>(null); // null = ライブ
-
-  // マウス操作で確定した任意範囲（ドライブ: 表示 + データフェッチ）
-  const [freeRange, setFreeRange] = useState<[number, number] | null>(null);
-
-  // ドラッグ中の表示用一時ドメイン（スムーズパン用・マウスアップで freeRange へコミット）
-  const [viewDomain, setViewDomain] = useState<[number, number] | null>(null);
-
-  // ドラッグ追跡
-  const dragRef = useRef<{ startX: number; startDomain: [number, number] } | null>(null);
+export const PowerChart = ({
+  chartWin,
+  setChartWin,
+}: {
+  chartWin: ChartWindow;
+  setChartWin: React.Dispatch<React.SetStateAction<ChartWindow>>;
+}) => {
+  const [viewDomain, setViewDomain] = useState<TimeRange | null>(null);
+  const dragRef = useRef<{ startX: number; startDomain: TimeRange } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-
-  // 閾値（デフォルト 3000W、localStorage 永続化）
   const [autoRefresh, setAutoRefresh] = useState(false);
-
-  // 閾値（デフォルト 3000W、localStorage 永続化）
-  const [threshold, setThreshold] = useState<number>(() => {
-    const s = localStorage.getItem("powerChart.threshold");
-    return s !== null ? Number(s) : 3000;
-  });
+  const [thresholdOverride, setThresholdOverride] = useState<number | null>(null);
   const [thresholdDragging, setThresholdDragging] = useState(false);
-
-  // Y軸逆スケール（ThresholdLineInner 内から更新、閾値ドラッグで参照）
   const yInverseScaleRef = useRef<((px: number) => unknown) | null>(null);
-
-  // ホイール/ドラッグイベント attach 先
   const chartWrapperRef = useRef<HTMLDivElement>(null);
 
-  const isFreeMode = freeRange !== null;
-  const isLive = !isFreeMode && anchorTime === null;
+  const { data: config } = useMonitorConfig();
+  const threshold =
+    thresholdOverride ?? config?.alert_threshold_watts ?? DEFAULT_ALERT_THRESHOLD_WATTS;
 
-  // --- 期間モード用フェッチ ---
-  const rangeFrom = useMemo(
-    () => (!isFreeMode && !isLive ? subMinutes(anchorTime!, periodMinutes).toISOString() : ""),
-    [isFreeMode, isLive, anchorTime, periodMinutes],
-  );
-  const rangeTo = useMemo(
-    () => (!isFreeMode && !isLive ? anchorTime!.toISOString() : ""),
-    [isFreeMode, isLive, anchorTime],
-  );
+  const live = isLive(chartWin);
+  const free = isFreeMode(chartWin);
+  const query = rangeQuery(chartWin);
 
   const {
     data: recentData,
     isLoading: recentLoading,
     isError: recentError,
-  } = useRecentPower(periodMinutes, autoRefresh && isLive);
+  } = useRecentPower(chartWin.periodMinutes, autoRefresh && live, live);
   const {
     data: rangeData,
     isLoading: rangeLoading,
     isError: rangeError,
-  } = usePowerRange(rangeFrom, rangeTo, !isFreeMode && !isLive);
+  } = usePowerRange(query?.from ?? "", query?.to ?? "", !live);
 
-  // --- 任意範囲モード用フェッチ ---
-  const freeFrom = useMemo(
-    () => (isFreeMode ? new Date(freeRange![0]).toISOString() : ""),
-    [isFreeMode, freeRange],
+  const data = live ? recentData : rangeData;
+  const isLoading = live ? recentLoading : rangeLoading;
+  const isError = live ? recentError : rangeError;
+
+  // 再描画で参照が変わると ChartBody のホイール effect が張り直され、確定待ちのタイマーが消える
+  const handleCommitRange = useCallback(
+    (range: TimeRange) => {
+      setChartWin((w) => commitRange(w, range));
+      setViewDomain(null);
+    },
+    [setChartWin],
   );
-  const freeTo = useMemo(
-    () => (isFreeMode ? new Date(freeRange![1]).toISOString() : ""),
-    [isFreeMode, freeRange],
+
+  const title = useMemo(() => chartTitle(chartWin), [chartWin]);
+  const chartData = useMemo(
+    () =>
+      (data ?? []).map((d: PowerLog) => ({
+        tsMs: new Date(d.ts.replace(" ", "T") + "Z").getTime(),
+        wattsPlot: peakWatts(d),
+      })),
+    [data],
   );
-  const {
-    data: freeData,
-    isLoading: freeLoading,
-    isError: freeError,
-  } = usePowerRange(freeFrom, freeTo, isFreeMode);
-
-  const data = isFreeMode ? freeData : isLive ? recentData : rangeData;
-  const isLoading = isFreeMode ? freeLoading : isLive ? recentLoading : rangeLoading;
-  const isError = isFreeMode ? freeError : isLive ? recentError : rangeError;
-
-  const clearFree = () => {
-    setFreeRange(null);
-    setViewDomain(null);
-  };
-
-  const goBack = () => {
-    clearFree();
-    setAnchorTime((prev) => subMinutes(prev ?? new Date(), periodMinutes));
-  };
-
-  const goForward = () => {
-    if (isLive || anchorTime === null) return;
-    clearFree();
-    const next = addMinutes(anchorTime, periodMinutes);
-    setAnchorTime(next >= new Date() ? null : next);
-  };
-
-  const periodLabel = PERIODS.find((p) => p.value === periodMinutes)?.label ?? `${periodMinutes}分`;
-
-  const title = isFreeMode
-    ? `瞬時電力（任意: ${format(new Date(freeRange![0]), "MM/dd HH:mm")} 〜 ${format(new Date(freeRange![1]), "MM/dd HH:mm")}）`
-    : isLive
-      ? `瞬時電力（直近${periodLabel}）`
-      : `瞬時電力（${format(subMinutes(anchorTime!, periodMinutes), "MM/dd HH:mm")} 〜 ${format(anchorTime!, "MM/dd HH:mm")}）`;
-
-  if (isLoading) {
-    return <div className="animate-pulse h-64 bg-gray-100 rounded-xl" />;
-  }
-
-  const chartData = (data ?? []).map((d) => ({
-    ...d,
-    tsMs: new Date(d.ts.replace(" ", "T") + "Z").getTime(),
-  }));
 
   return (
     <div className="bg-white rounded-xl p-4 shadow">
@@ -146,31 +109,40 @@ export const PowerChart = () => {
           </label>
           <div className="flex items-center gap-1">
             <button
-              onClick={goBack}
+              onClick={() => {
+                setViewDomain(null);
+                setChartWin((w) => goBack(w, Date.now()));
+              }}
               className="px-2 py-1 text-sm rounded border hover:bg-gray-50 active:bg-gray-100"
             >
               ← 前
             </button>
             <button
-              onClick={goForward}
-              disabled={isLive}
+              onClick={() => {
+                setViewDomain(null);
+                setChartWin((w) => goForward(w, Date.now()));
+              }}
+              disabled={live}
               className="px-2 py-1 text-sm rounded border hover:bg-gray-50 active:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed"
             >
               次 →
             </button>
             <button
               onClick={() => {
-                clearFree();
-                setAnchorTime(null);
+                setViewDomain(null);
+                setChartWin(goLive);
               }}
-              disabled={isLive}
+              disabled={live}
               className="px-2 py-1 text-sm rounded border bg-blue-50 text-blue-600 hover:bg-blue-100 disabled:opacity-30 disabled:cursor-not-allowed"
             >
               現在
             </button>
             <button
-              onClick={clearFree}
-              disabled={!isFreeMode && viewDomain === null}
+              onClick={() => {
+                setViewDomain(null);
+                setChartWin(clearFree);
+              }}
+              disabled={!free && viewDomain === null}
               className="px-2 py-1 text-sm rounded border hover:bg-gray-50 active:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed"
             >
               範囲リセット
@@ -184,11 +156,11 @@ export const PowerChart = () => {
           <button
             key={value}
             onClick={() => {
-              clearFree();
-              setPeriodMinutes(value);
+              setViewDomain(null);
+              setChartWin((w) => setPeriod(w, value));
             }}
             className={`px-2 py-1 text-xs rounded border transition-colors ${
-              !isFreeMode && periodMinutes === value
+              !free && chartWin.periodMinutes === value
                 ? "bg-red-500 text-white border-red-500"
                 : "hover:bg-gray-50"
             }`}
@@ -198,22 +170,28 @@ export const PowerChart = () => {
         ))}
       </div>
 
-      {isError || !data ? (
+      {isLoading ? (
+        <div className="animate-pulse h-64 bg-gray-100 rounded-xl" />
+      ) : isError || !data ? (
         <div className="h-64 flex items-center justify-center text-gray-400 text-sm">
           データを取得できませんでした
+        </div>
+      ) : data.length === 0 ? (
+        <div className="h-64 flex items-center justify-center text-gray-400 text-sm">
+          この期間の計測データがありません
         </div>
       ) : (
         <ChartBody
           chartData={chartData}
-          periodMinutes={periodMinutes}
-          freeRange={freeRange}
-          setFreeRange={setFreeRange}
+          periodMinutes={chartWin.periodMinutes}
+          freeRange={chartWin.freeRange}
           viewDomain={viewDomain}
           setViewDomain={setViewDomain}
+          onCommitRange={handleCommitRange}
           isDragging={isDragging}
           setIsDragging={setIsDragging}
           threshold={threshold}
-          setThreshold={setThreshold}
+          setThreshold={setThresholdOverride}
           thresholdDragging={thresholdDragging}
           setThresholdDragging={setThresholdDragging}
           yInverseScaleRef={yInverseScaleRef}
@@ -225,13 +203,18 @@ export const PowerChart = () => {
   );
 };
 
+type ChartPoint = {
+  tsMs: number;
+  wattsPlot: number;
+};
+
 type ChartBodyProps = {
-  chartData: Array<{ tsMs: number; watts: number; [key: string]: unknown }>;
+  chartData: ChartPoint[];
   periodMinutes: number;
-  freeRange: [number, number] | null;
-  setFreeRange: (d: [number, number] | null) => void;
-  viewDomain: [number, number] | null;
-  setViewDomain: (d: [number, number] | null) => void;
+  freeRange: TimeRange | null;
+  viewDomain: TimeRange | null;
+  setViewDomain: (d: TimeRange | null) => void;
+  onCommitRange: (d: TimeRange) => void;
   isDragging: boolean;
   setIsDragging: (v: boolean) => void;
   threshold: number;
@@ -240,16 +223,16 @@ type ChartBodyProps = {
   setThresholdDragging: (v: boolean) => void;
   yInverseScaleRef: React.RefObject<((px: number) => unknown) | null>;
   chartWrapperRef: React.RefObject<HTMLDivElement | null>;
-  dragRef: React.RefObject<{ startX: number; startDomain: [number, number] } | null>;
+  dragRef: React.RefObject<{ startX: number; startDomain: TimeRange } | null>;
 };
 
 const ChartBody = ({
   chartData,
   periodMinutes,
   freeRange,
-  setFreeRange,
   viewDomain,
   setViewDomain,
+  onCommitRange,
   isDragging,
   setIsDragging,
   threshold,
@@ -260,85 +243,75 @@ const ChartBody = ({
   chartWrapperRef,
   dragRef,
 }: ChartBodyProps) => {
-  const currentDomain = useCallback((): [number, number] => {
+  const currentDomain = useCallback((): TimeRange => {
     if (viewDomain) return viewDomain;
     if (freeRange) return freeRange;
     if (chartData.length > 0) return [chartData[0].tsMs, chartData[chartData.length - 1].tsMs];
     return [Date.now() - periodMinutes * 60_000, Date.now()];
   }, [viewDomain, freeRange, chartData, periodMinutes]);
 
-  const getPlotWidth = useCallback((): number => {
+  const plotAreaRef = useRef<{ x: number; width: number } | null>(null);
+
+  const getPlotArea = useCallback((): { x: number; width: number } => {
+    if (plotAreaRef.current) return plotAreaRef.current;
     const el = chartWrapperRef.current;
-    if (!el) return 600;
-    return el.getBoundingClientRect().width - 60; // 60px = Y軸幅の近似
+    const width = el ? el.getBoundingClientRect().width - FALLBACK_Y_AXIS_WIDTH : 600;
+    return { x: FALLBACK_Y_AXIS_WIDTH, width };
   }, [chartWrapperRef]);
 
-  // currentDomain は viewDomain 変化ごとに再生成されるため ref で最新値を保持
   const currentDomainRef = useRef(currentDomain);
   useEffect(() => {
     currentDomainRef.current = currentDomain;
   }, [currentDomain]);
 
-  // デバウンスタイマーを ref で保持（effect の cleanup で誤キャンセルされないようにする）
   const wheelCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelWheelCommit = useCallback(() => {
+    if (wheelCommitTimerRef.current !== null) clearTimeout(wheelCommitTimerRef.current);
+    wheelCommitTimerRef.current = null;
+  }, []);
 
-  // ホイールズーム → viewDomain を即時更新、300ms 無操作後に freeRange へコミットしてフェッチ
-  // effect の deps から currentDomain を除外し、listener を viewDomain 変化で再登録しない
+  // リセットや期間変更で表示範囲が破棄されたら、確定待ちのズームも捨てる
+  useEffect(() => {
+    if (viewDomain === null) cancelWheelCommit();
+  }, [viewDomain, cancelWheelCommit]);
+
   useEffect(() => {
     const el = chartWrapperRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const [d0, d1] = currentDomainRef.current();
-      const span = d1 - d0;
-      const factor = e.deltaY > 0 ? 1.25 : 0.8;
-
+      const domain = currentDomainRef.current();
       const rect = el.getBoundingClientRect();
-      const plotLeft = rect.left + 60;
-      const plotWidth = getPlotWidth();
+      const { x: plotX, width: plotWidth } = getPlotArea();
+      const plotLeft = rect.left + plotX;
       const ratio = Math.max(0, Math.min(1, (e.clientX - plotLeft) / plotWidth));
-
-      const center = d0 + span * ratio;
-      const newSpan = span * factor;
-      const newDomain: [number, number] = [
-        center - newSpan * ratio,
-        center + newSpan * (1 - ratio),
-      ];
-      // ズーム中は表示のみ更新（フェッチしない）
+      const newDomain = zoomDomain(domain, ratio, e.deltaY > 0);
+      currentDomainRef.current = () => newDomain; // 再描画前に届く次のホイールも、この範囲から拡大する
       setViewDomain(newDomain);
-      // 操作が止まったらフェッチを伴う任意範囲として確定
-      if (wheelCommitTimerRef.current !== null) clearTimeout(wheelCommitTimerRef.current);
+      cancelWheelCommit();
       wheelCommitTimerRef.current = setTimeout(() => {
-        setFreeRange(newDomain);
-        setViewDomain(null);
+        onCommitRange(newDomain);
         wheelCommitTimerRef.current = null;
       }, 300);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       el.removeEventListener("wheel", onWheel);
-      if (wheelCommitTimerRef.current !== null) clearTimeout(wheelCommitTimerRef.current);
+      cancelWheelCommit();
     };
-  }, [getPlotWidth, chartWrapperRef, setFreeRange, setViewDomain]);
+  }, [getPlotArea, chartWrapperRef, onCommitRange, setViewDomain, cancelWheelCommit]);
 
-  // ドラッグパン（mousemove で viewDomain 更新、mouseup で freeRange へコミット）
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!dragRef.current) return;
       const dx = e.clientX - dragRef.current.startX;
       if (Math.abs(dx) < 3 && !isDragging) return;
+      cancelWheelCommit(); // ドラッグの終了時に確定する
       setIsDragging(true);
-      const [d0, d1] = dragRef.current.startDomain;
-      const dMs = -(dx / getPlotWidth()) * (d1 - d0);
-      setViewDomain([d0 + dMs, d1 + dMs]);
+      setViewDomain(panDomain(dragRef.current.startDomain, dx, getPlotArea().width));
     };
     const onUp = () => {
-      if (isDragging) {
-        // ドラッグ完了 → 任意範囲モードへ移行してデータフェッチ
-        const domain = currentDomain();
-        setFreeRange(domain);
-        setViewDomain(null);
-      }
+      if (isDragging) onCommitRange(currentDomain());
       dragRef.current = null;
       setIsDragging(false);
     };
@@ -351,14 +324,14 @@ const ChartBody = ({
   }, [
     isDragging,
     currentDomain,
-    getPlotWidth,
+    getPlotArea,
     dragRef,
-    setFreeRange,
+    onCommitRange,
     setViewDomain,
     setIsDragging,
+    cancelWheelCommit,
   ]);
 
-  // 閾値ドラッグ
   useEffect(() => {
     if (!thresholdDragging) return;
     const onMove = (e: MouseEvent) => {
@@ -369,7 +342,6 @@ const ChartBody = ({
       const pixelY = e.clientY - rect.top;
       const val = Math.max(0, Math.round(yInverseScale(pixelY) as number));
       setThreshold(val);
-      localStorage.setItem("powerChart.threshold", String(val));
     };
     const onUp = () => setThresholdDragging(false);
     window.addEventListener("mousemove", onMove);
@@ -385,7 +357,6 @@ const ChartBody = ({
     dragRef.current = { startX: e.clientX, startDomain: currentDomain() };
   };
 
-  // 表示ドメイン: ドラッグ中 → viewDomain、任意範囲モード → freeRange、それ以外 → データ範囲
   const xDomain = viewDomain ?? freeRange ?? (["dataMin", "dataMax"] as const);
 
   return (
@@ -406,7 +377,10 @@ const ChartBody = ({
             scale="time"
             domain={xDomain}
             tickFormatter={(v) =>
-              format(new Date(v as number), periodMinutes >= 1440 ? "MM/dd HH:mm" : "HH:mm")
+              format(
+                new Date(v as number),
+                periodMinutes >= 10_080 ? "MM/dd" : periodMinutes >= 1440 ? "MM/dd HH:mm" : "HH:mm",
+              )
             }
             tick={{ fontSize: 12 }}
           />
@@ -418,16 +392,20 @@ const ChartBody = ({
           />
           <Area
             type="linear"
-            dataKey="watts"
+            dataKey="wattsPlot"
+            name="瞬時電力"
             stroke="#e74c3c"
             fill="#e74c3c"
             fillOpacity={0.15}
             strokeWidth={1.5}
+            dot={false}
+            isAnimationActive={false}
           />
           <ThresholdLineInner
             threshold={threshold}
             setThresholdDragging={setThresholdDragging}
             yInverseScaleRef={yInverseScaleRef}
+            plotAreaRef={plotAreaRef}
           />
         </AreaChart>
       </ResponsiveContainer>
@@ -439,22 +417,23 @@ type ThresholdLineInnerProps = {
   threshold: number;
   setThresholdDragging: (v: boolean) => void;
   yInverseScaleRef: React.RefObject<((px: number) => unknown) | null>;
+  plotAreaRef: React.RefObject<{ x: number; width: number } | null>;
 };
 
-// Recharts 3.x: <AreaChart> 直下に直接レンダリングすることでチャートコンテキストフックが使える
 const ThresholdLineInner = ({
   threshold,
   setThresholdDragging,
   yInverseScaleRef,
+  plotAreaRef,
 }: ThresholdLineInnerProps) => {
   const yScale = useYAxisScale();
   const yInverseScale = useYAxisInverseScale();
   const plotArea = usePlotArea();
 
-  // 逆スケールを ref に同期（閾値ドラッグハンドラから参照）
-  if (yInverseScale) {
-    yInverseScaleRef.current = yInverseScale as (px: number) => unknown;
-  }
+  useEffect(() => {
+    if (yInverseScale) yInverseScaleRef.current = yInverseScale as (px: number) => unknown;
+    if (plotArea) plotAreaRef.current = { x: plotArea.x, width: plotArea.width };
+  }, [yInverseScale, yInverseScaleRef, plotArea, plotAreaRef]);
 
   if (!yScale || !plotArea) return null;
 
