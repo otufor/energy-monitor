@@ -21,14 +21,14 @@ Cloudflare Workers ──▶ D1 (生データ) / R2 (日次 CSV)
 React Dashboard (Cloudflare Pages)
 
 GitHub Actions (毎朝 6 時)
-  └▶ Jupyter 解析レポート → R2 → Pages
+  └▶ 前日の marimo レポート (HTML) → R2
 ```
 
 ## 機能
 
 - **リアルタイム監視** — 瞬時電力・積算電力量を毎分取得
 - **ダッシュボード** — 直近 60 分の電力グラフ・日次サマリー（消費 kWh・ピーク・電気代概算）
-- **日次レポート** — Jupyter Notebook で自動生成、Cloudflare Pages で公開
+- **日次レポート** — 前日分を marimo notebook から HTML に書き出し、R2 の `reports/` に保存
 - **アラート通知** — 閾値超過時に LINE Notify で通知（**現在停止中**: 後述）
 - **オーバーフロー検知** — 積算カウンタのリセットを自動検知・通知
 
@@ -69,8 +69,6 @@ energy-monitor/
 ├── packages/
 │   └── types/                   共通型・期間消費電力量・JST day・高負荷閾値
 ├── notebooks/                   Jupyter 解析ノートブック
-├── scripts/
-│   └── upload_r2.py             R2 アップロードスクリプト
 ├── docs/                        仕様ドキュメント
 └── .github/workflows/
     ├── deploy.yml               Workers + Pages 自動デプロイ

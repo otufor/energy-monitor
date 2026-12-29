@@ -127,12 +127,12 @@ GitHub リポジトリの Settings → Secrets and variables → Actions に追�
 | `CLOUDFLARE_API_TOKEN` | Cloudflare API トークン（Workers + Pages + R2 権限） |
 | `CF_ACCOUNT_ID`        | Cloudflare アカウント ID                             |
 | `WORKERS_API_URL`      | Workers の URL                                       |
-| `R2_ENDPOINT`          | `https://<account_id>.r2.cloudflarestorage.com`      |
-| `R2_ACCESS_KEY_ID`     | R2 API トークン（アクセスキー ID）                   |
-| `R2_SECRET_ACCESS_KEY` | R2 API トークン（シークレットキー）                  |
-| `R2_BUCKET`            | `energy-reports`                                     |
 | `LINE_TOKEN`           | LINE Notify トークン（サービス終了済み）             |
 | `API_KEY`              | 書き込み系 API / 手動収集用の認証キー                |
+
+日次レポート（`daily-report.yml`）は前日分を毎朝 6 時に R2 の `reports/daily_<日付>.html` へ保存する。
+公開リポジトリの定期実行は、リポジトリに 60 日間動きがないと GitHub が自動で止める。
+止まったときは Actions の `Daily Energy Report` を開いて有効に戻す。
 
 ## 7. 動作確認
 

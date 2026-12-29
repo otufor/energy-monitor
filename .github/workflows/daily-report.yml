@@ -11,8 +11,13 @@ on:
 jobs:
   report:
     runs-on: ubuntu-latest
+    env:
+      MARIMO_WORKERS_API_URL: ${{ secrets.WORKERS_API_URL }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-vp
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
@@ -20,37 +25,31 @@ jobs:
           enable-cache: false
 
       - name: Install marimo
-        run: uv tool install marimo==0.26.1 --with altair --with pandas --with requests
+        run: uv tool install marimo==0.26.1 --with altair
 
-      - name: Run daily report notebook
-        env:
-          WORKERS_API_URL: ${{ secrets.WORKERS_API_URL }}
+      - name: Choose the report date (yesterday in JST)
+        run: echo "MARIMO_REPORT_DATE=$(TZ=Asia/Tokyo date -d yesterday +%F)" >> "$GITHUB_ENV"
+
+      # notebook は取得に失敗しても書き出しが成功するため、データがあることを先に確かめる
+      - name: Check that the day has data
+        run: curl --fail --silent --show-error --retry 3 --output /dev/null "$MARIMO_WORKERS_API_URL/api/summary/$MARIMO_REPORT_DATE"
+
+      - name: Export the report
         run: |
           mkdir -p notebooks/output
-          marimo export html \
-            notebooks/energy_analysis.py \
-            -o notebooks/output/daily_$(date +%Y-%m-%d).html
+          marimo export html notebooks/energy_analysis.py \
+            --no-include-code \
+            -o "notebooks/output/daily_$MARIMO_REPORT_DATE.html"
 
-      - name: Upload report to R2
+      - name: Upload the report to R2
+        if: github.ref == 'refs/heads/main'
+        working-directory: apps/workers
         env:
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          CF_SEND_TELEMETRY: "false"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
         run: |
-          if [ -n "$R2_ENDPOINT" ]; then
-            python scripts/upload_r2.py notebooks/output/daily_$(date +%Y-%m-%d).html
-          else
-            echo "R2_ENDPOINT not set, skipping upload"
-          fi
-
-      - name: Notify LINE
-        env:
-          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
-        run: |
-          if [ -n "$LINE_TOKEN" ]; then
-            curl -s -o /dev/null -w "%{http_code}" \
-              -X POST https://notify-api.line.me/api/notify \
-              -H "Authorization: Bearer $LINE_TOKEN" \
-              --data-urlencode "message=[energy-monitor] daily report generated ($(date +%Y-%m-%d))"
-          fi
+          vp exec cf r2 objects put "reports/daily_$MARIMO_REPORT_DATE.html" \
+            --bucket-name energy-reports \
+            --content-type "text/html; charset=utf-8" \
+            --file "../../notebooks/output/daily_$MARIMO_REPORT_DATE.html"
