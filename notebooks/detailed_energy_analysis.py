@@ -967,7 +967,7 @@ def _(event_summary_df, mo):
     }
     event_selector = mo.ui.dropdown(
         options=event_options,
-        value=event_summary_df.iloc[0]["event_id"],
+        value=event_summary_df.iloc[0]["event_label"],
         label="前後比較するイベント",
         full_width=True,
     )
