@@ -61,11 +61,27 @@ def _():
     weekday_labels_ja = ["月", "火", "水", "木", "金", "土", "日"]
     # ブラウザ版の Python には時差データがなく "Asia/Tokyo" を解決できないため、固定の時差を使う
     jst = timezone(timedelta(hours=9), "JST")
+    allowed_hosts = {
+        "localhost",
+        "127.0.0.1",
+        "energy-monitor-workers.mh076144.workers.dev",
+        "energy-monitor-notebook.mh076144.workers.dev",
+    }
+
+    def is_allowed_url(raw: str) -> bool:
+        """API キーを送ってよい接続先かどうか。"""
+        try:
+            parsed = urllib.parse.urlparse(raw)
+            return parsed.scheme in ("http", "https") and parsed.hostname in allowed_hosts
+        except Exception:
+            return False
+
     return (
         alt,
         datetime,
         default_api_key,
         default_api_url,
+        is_allowed_url,
         json,
         jst,
         mo,
@@ -111,15 +127,24 @@ def _(default_api_key, default_api_url, mo):
 
 
 @app.cell
-def _(api_key_input, api_url_input, datetime, json, mo, timedelta, timezone, urllib):
+def _(
+    api_key_input,
+    api_url_input,
+    datetime,
+    is_allowed_url,
+    json,
+    mo,
+    timedelta,
+    timezone,
+    urllib,
+):
     today = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
 
     def config_threshold():
         base = api_url_input.value.rstrip("/")
+        if not is_allowed_url(base):
+            return 3000
         try:
-            parsed = urllib.parse.urlparse(base)
-            if parsed.scheme not in ("http", "https"):
-                return 3000
             headers = {"Accept": "application/json"}
             if api_key_input.value:
                 headers["X-Api-Key"] = api_key_input.value
@@ -226,6 +251,7 @@ def _(
     datetime,
     end_time_input,
     end_date_input,
+    is_allowed_url,
     json,
     mo,
     start_date_input,
@@ -236,21 +262,7 @@ def _(
     timezone,
     urllib,
 ):
-    allowed_hosts = {
-        "localhost",
-        "127.0.0.1",
-        "energy-monitor-workers.mh076144.workers.dev",
-        "energy-monitor-notebook.mh076144.workers.dev",
-    }
-
-    def is_allowed_url(raw: str) -> bool:
-        try:
-            parsed = urllib.parse.urlparse(raw)
-            return parsed.scheme in ("http", "https") and parsed.hostname in allowed_hosts
-        except Exception:
-            return False
-
-    def parse_jst_datetime(date_text: str, time_text: str) -> str:
+    def parse_jst_datetime(date_text: str, time_text: str, second: int = 0) -> str:
         selected_date = datetime.fromisoformat(date_text).date()
         normalized_time = time_text.strip()
         try:
@@ -259,7 +271,7 @@ def _(
             raise ValueError("時刻は HH:MM 形式で指定してください。")
         return datetime.combine(
             selected_date,
-            time(parsed_time.hour, parsed_time.minute, 0),
+            time(parsed_time.hour, parsed_time.minute, second),
             tzinfo=timezone(timedelta(hours=9)),
         ).isoformat()
 
@@ -301,6 +313,7 @@ def _(
         to_iso = parse_jst_datetime(
             end_date_input.value.isoformat(),
             end_time_input.value,
+            second=59,  # 指定した分の計測まで含める
         )
     except ValueError as exc:
         mo.stop(True, mo.callout(str(exc), kind="warn"))

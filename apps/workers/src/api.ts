@@ -74,7 +74,9 @@ const RAW_COLUMNS = "ts, watts, ampere, cum_raw, cum_kwh";
  *
  * watts は平均だが、ピークこそがこのプロダクトの主信号（高負荷イベントの
  * 原因究明）なので、平均で潰さずに watts_max を別フィールドで併せて返す。
- * cum_raw / cum_kwh は単調増加カウンターなので MAX が正しい。
+ * cum_raw / cum_kwh は区間の最後の計測値を返す。上限を超えると 0 に戻るため、
+ * MAX では戻る前の値が残る。ts は 19 文字固定なので、値を後ろにつないだ文字列の
+ * 最大が最後の行になり、20 文字目からがその値になる。
  *
  * D1 は JS の数値を REAL として bind する。CAST しないと割り算の端数が残り、
  * 1 行ずつ別のバケットになって間引かれない。
@@ -84,8 +86,8 @@ const BUCKET_COLUMNS = `
   ROUND(AVG(watts), 1)  AS watts,
   MAX(watts)            AS watts_max,
   ROUND(AVG(ampere), 2) AS ampere,
-  MAX(cum_raw)          AS cum_raw,
-  MAX(cum_kwh)          AS cum_kwh`;
+  CAST(substr(MAX(ts || cum_raw), 20) AS INTEGER) AS cum_raw,
+  CAST(substr(MAX(ts || cum_kwh), 20) AS REAL)    AS cum_kwh`;
 
 /** D1 の ts 列と比較できる "YYYY-MM-DD HH:MM:SS" (UTC) に正規化する */
 const toDbTimestamp = (iso: string) =>

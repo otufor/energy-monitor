@@ -75,4 +75,19 @@ describe("間引いた電力ログの行数", () => {
       watts_max: 9000,
     });
   });
+
+  it("積算値は区間の最後の計測値を返し、カウンターが 0 に戻っても古い値を残さない", async () => {
+    // 11:50 に 999999 から 0 へ戻り、期間の最後は 12:00 の 10
+    db.exec(`
+      UPDATE power_log SET cum_raw = (cum_raw + 950010) % 1000000;
+      UPDATE power_log SET cum_kwh = cum_raw / 10.0;
+    `);
+
+    const logs = await fetchLogs(
+      "/api/power/range?from=2025-01-02T11:59:00Z&to=2025-02-01T11:59:00Z",
+    );
+
+    expect(logs.at(-2)).toMatchObject({ ts: "2025-02-01 10:00:00", cum_raw: 999949 });
+    expect(logs.at(-1)).toMatchObject({ ts: "2025-02-01 11:00:00", cum_raw: 9, cum_kwh: 0.9 });
+  });
 });
