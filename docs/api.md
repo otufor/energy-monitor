@@ -301,12 +301,12 @@ REST API ではなく Workers の Scheduled Handler として動作する。
 | `COST_PER_KWH`          | Var    | 1 kWh あたりの電気代（円）。デフォルト `30`  |
 | `ALERT_THRESHOLD_WATTS` | Var    | 高電力アラートの閾値（W）。デフォルト `3000` |
 
-Secrets の登録:
+Secrets の登録（`apps/workers` で実行）:
 
 ```bash
-wrangler secret put NATURE_TOKEN
-wrangler secret put LINE_TOKEN
-wrangler secret put API_KEY
+vp exec cf workers secrets update NATURE_TOKEN --worker energy-monitor-workers --type secret_text
+vp exec cf workers secrets update LINE_TOKEN --worker energy-monitor-workers --type secret_text
+vp exec cf workers secrets update API_KEY --worker energy-monitor-workers --type secret_text
 ```
 
 ---

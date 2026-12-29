@@ -2,7 +2,7 @@
 
 ## 前提条件
 
-- Node.js 22 以上
+- Node.js 22.19 以上（24 系は 24.11 以上）
 - Vite+ (`vp`) インストール済み
 - Cloudflare アカウント
 - Nature Remo E2 Lite と Nature Remo アカウント
@@ -22,49 +22,58 @@ vp install
 
 ### D1 データベース
 
+以下の `cf` コマンドは `apps/workers` で実行する。
+
 ```bash
-wrangler d1 create energy-db
+cd apps/workers
+vp exec cf auth login
+vp exec cf d1 create --name energy-db
 ```
 
-出力された `database_id` を `apps/workers/wrangler.toml` に設定する:
+出力された `uuid` を `apps/workers/cloudflare.config.ts` に設定する:
 
-```toml
-[[d1_databases]]
-binding = "DB"
-database_name = "energy-db"
-database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"  # ← ここに設定
+```ts
+DB: bindings.d1({ name: "energy-db", id: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" }), // ← ここに設定
 ```
 
 ### D1 テーブル作成
 
 ```bash
-wrangler d1 execute energy-db --file=apps/workers/src/schema.sql
+vp exec cf d1 query <database_id> --sql "$(cat src/schema.sql)"
 ```
 
 ### R2 バケット
 
 ```bash
-wrangler r2 bucket create energy-reports
+vp exec cf r2 buckets create --name energy-reports
 ```
 
-## 3. Secrets の設定
+## 3. Workers のデプロイ
+
+Secrets は Worker がないと登録できないため、先にデプロイする。登録が済むまで、毎分の収集は失敗する。
+
+```bash
+vp run workers#deploy
+```
+
+設定は `apps/workers/cloudflare.config.ts` にある。書かれていない変数や secret も、デプロイで消えずに残る。
+
+ダッシュボードで設定を変えた直後は、`cf deploy` が差分を示して確認を求める。GitHub Actions では `--force` を付けて続行し、コードと設定ファイルの内容を優先する。
+
+## 4. Secrets の設定
 
 ```bash
 # Nature Remo API トークン
 # https://home.nature.global → アカウント → アクセストークン発行
-wrangler secret put NATURE_TOKEN
+vp exec cf workers secrets update NATURE_TOKEN --worker energy-monitor-workers --type secret_text
 
 # LINE Notify トークン（サービス終了済み。設定しても通知は届かない）
-wrangler secret put LINE_TOKEN
+vp exec cf workers secrets update LINE_TOKEN --worker energy-monitor-workers --type secret_text
 
 # 書き込み系 API / 手動収集用の認証キー
-wrangler secret put API_KEY
-```
+vp exec cf workers secrets update API_KEY --worker energy-monitor-workers --type secret_text
 
-## 4. Workers のデプロイ
-
-```bash
-vp run workers#deploy
+cd ../..
 ```
 
 ## 5. Dashboard のビルドと Pages デプロイ
@@ -84,10 +93,10 @@ cp notebooks/.env.example notebooks/.env
 # MARIMO_API_KEY=<必要な場合だけ設定>
 
 # ビルド
-vp build --filter dashboard
+vp run dashboard#build
 
-# Cloudflare Pages に手動デプロイ（初回）
-wrangler pages deploy apps/dashboard/dist --project-name energy-monitor
+# Cloudflare Pages に手動デプロイ（初回。cf は Pages 非対応のため wrangler を使う）
+vp exec wrangler pages deploy apps/dashboard/dist --project-name energy-monitor
 ```
 
 以降は `main` ブランチへの push で GitHub Actions が自動デプロイする。
@@ -99,7 +108,9 @@ wrangler pages deploy apps/dashboard/dist --project-name energy-monitor
 - `notebooks/energy_analysis.py`
 - `notebooks/detailed_energy_analysis.py`
 - `notebooks/index.js`
-- `notebooks/wrangler.jsonc`
+- `notebooks/cloudflare.config.ts`
+- `notebooks/vite.config.ts`
+- `notebooks/package.json`
 
 デプロイ後の公開 URL:
 
@@ -126,12 +137,13 @@ GitHub リポジトリの Settings → Secrets and variables → Actions に追�
 ## 7. 動作確認
 
 ```bash
-# Workers のログをリアルタイム確認
-wrangler tail
+# Workers のログをリアルタイム確認（cf のログ表示には Workers Logs の有効化が必要）
+vp exec wrangler tail energy-monitor-workers
 
 # D1 にデータが入っているか確認（1 分後）
-wrangler d1 execute energy-db \
-  --command "SELECT * FROM power_log ORDER BY ts DESC LIMIT 5"
+cd apps/workers
+vp exec cf d1 query <database_id> \
+  --sql "SELECT * FROM power_log ORDER BY ts DESC LIMIT 5"
 ```
 
 ---
@@ -165,5 +177,5 @@ marimo notebook は `notebooks/.env` から `MARIMO_WORKERS_API_URL` と `MARIMO
 テスト:
 
 ```bash
-vp run test -r
+vp run -r test
 ```

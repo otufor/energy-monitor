@@ -38,8 +38,15 @@ vp run workers#dev:all
 vp run dashboard#dev
 ```
 
-`dev:all` は wrangler dev と `scripts/trigger-cron.mjs` を並列で起動する。
+`dev:all` は `cf dev` と `scripts/trigger-cron.mjs` を並列で起動する。
 Ctrl+C で両方終了する。
+
+### Cloudflare CLI
+
+- Workers（`apps/workers` と `notebooks`）は `cf` を使う。設定は各フォルダの `cloudflare.config.ts`。
+- Dashboard の Pages デプロイだけは `wrangler` を使う。`cf pages deploy` は `--dry-run` が通っても本番では必ず失敗する。
+- `apps/workers/cloudflare.config.ts` の `unsafe.metadata.keep_bindings` を消すと、ダッシュボードで設定した変数がデプロイで消える。
+- secret を追加するときは、`cloudflare.config.ts` の development 用の宣言にも加える。宣言がないと `cf dev` は `.dev.vars` から読まない。
 
 ### タイムスタンプの扱い
 

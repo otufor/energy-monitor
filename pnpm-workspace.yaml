@@ -2,8 +2,10 @@ packages:
   - apps/*
   - packages/*
   - tools/*
+  - notebooks
 
 catalog:
+  "@cloudflare/vite-plugin": ^2.2.3
   "@cloudflare/workers-types": ^4.20260317.1
   "@tailwindcss/vite": ^4.2.2
   "@tanstack/react-query": ^5.95.0
@@ -11,6 +13,7 @@ catalog:
   "@testing-library/react": ^16.3.2
   "@testing-library/user-event": ^14.6.1
   "@types/node": ^24
+  cf: ^1.4.0
   date-fns: ^4.1.0
   jsdom: ^29.0.1
   recharts: ^3.8.0
@@ -30,3 +33,7 @@ peerDependencyRules:
   allowedVersions:
     vite: "*"
     vitest: "*"
+
+allowBuilds:
+  esbuild: true
+  workerd: true

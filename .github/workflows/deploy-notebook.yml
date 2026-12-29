@@ -10,17 +10,22 @@ on:
       - "notebooks/energy_analysis.py"
       - "notebooks/detailed_energy_analysis.py"
       - "notebooks/index.js"
-      - "notebooks/wrangler.jsonc"
+      - "notebooks/cloudflare.config.ts"
+      - "notebooks/vite.config.ts"
+      - "notebooks/package.json"
   workflow_dispatch:
 
 jobs:
   deploy-notebook:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-vp
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
 
@@ -45,4 +50,5 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-        run: npx wrangler@latest deploy --cwd notebooks
+          CF_SEND_TELEMETRY: "false"
+        run: vp run notebook#deploy --force
