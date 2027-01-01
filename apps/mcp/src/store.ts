@@ -11,7 +11,7 @@ import {
 
 type PeakRow = { ts: string; watts: number };
 type LatestRow = PeakRow & CumSample;
-type MarkRow = { hour: number; cum_raw: number | null; cum_kwh: number | null };
+type MarksRow = { readings: string };
 
 export type Snapshot = {
   latest: CumSample & { time: number; watts: number };
@@ -28,13 +28,15 @@ WHERE ts >= ? AND ts < ?
 ORDER BY watts DESC, ts LIMIT 1`;
 
 // 毎時境界から10分以内の直前の計測行を、ts の索引で引く。
+// 約 1,400 行をそのまま受け取ると CPU 時間がかさむため、[hour, cum_raw, cum_kwh] の JSON 1 行にまとめる。
 const MARKS = `
 WITH RECURSIVE hours(hour, boundary) AS (
   SELECT 0, ?1
   UNION ALL
   SELECT hour + 1, datetime(boundary, '+1 hour') FROM hours WHERE boundary < ?2
 )
-SELECT hours.hour, p.cum_raw, p.cum_kwh
+SELECT json_group_array(json_array(hours.hour, p.cum_raw, p.cum_kwh))
+  FILTER (WHERE p.id IS NOT NULL) AS readings
 FROM hours
 LEFT JOIN power_log p ON p.id = (
   SELECT id FROM power_log
@@ -52,19 +54,16 @@ export async function readSnapshot(db: D1Database): Promise<Snapshot | null> {
   const lastRangeDay = startOfJstDay(now - 1);
   const firstMark = lastRangeDay - (LONG_RANGE_DAYS - 1 + BASELINE_DAYS) * DAY_MS;
   const lastMark = Math.floor(now / HOUR_MS) * HOUR_MS;
-  const [peaks, marks] = await db.batch<PeakRow | MarkRow>([
+  const [peaks, marks] = await db.batch<PeakRow | MarksRow>([
     db.prepare(PEAK).bind(yesterday.fromUtc, yesterday.toUtc),
     db.prepare(MARKS).bind(toDbTimestamp(firstMark), toDbTimestamp(lastMark)),
   ]);
 
   const peak = peaks.results.find((row) => "ts" in row);
-  const readings: (CumSample | null)[] = [];
-  for (const row of marks.results) {
-    if ("hour" in row) {
-      const { hour, cum_raw, cum_kwh } = row;
-      readings[hour] = cum_raw === null || cum_kwh === null ? null : { cum_raw, cum_kwh };
-    }
-  }
+  const readings = Array<CumSample | null>((lastMark - firstMark) / HOUR_MS + 1).fill(null);
+  const packed = marks.results.find((row) => "readings" in row);
+  const rows = JSON.parse(packed?.readings ?? "[]") as [number, number, number][];
+  for (const [hour, cum_raw, cum_kwh] of rows) readings[hour] = { cum_raw, cum_kwh };
 
   return {
     latest: { time: now, watts: latest.watts, cum_raw: latest.cum_raw, cum_kwh: latest.cum_kwh },
