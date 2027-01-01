@@ -24,6 +24,9 @@ jobs:
       - name: Test (workers)
         run: vp run workers#test
 
+      - name: Test (mcp)
+        run: vp run mcp#test
+
       - name: Test (dashboard)
         run: vp run dashboard#test
 

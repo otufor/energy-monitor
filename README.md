@@ -60,6 +60,7 @@ energy-monitor/
 │   │       │   └── DailySummary.tsx    期間サマリーカード
 │   │       └── hooks/
 │   │           └── usePowerData.ts     Workers API フック
+│   ├── mcp/                     Meta Muse 用の読み取り専用 MCP Worker
 │   └── workers/                 Cloudflare Workers
 │       └── src/
 │           ├── collector.ts            Nature Remo 収集 + LINE 通知

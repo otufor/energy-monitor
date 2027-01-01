@@ -1,0 +1,28 @@
+name: Deploy MCP Worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/mcp/**"
+      - "packages/types/**"
+  workflow_dispatch:
+
+jobs:
+  deploy-mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-vp
+      - name: Format / lint / typecheck
+        run: vp check
+
+      - name: Test (mcp)
+        run: vp run mcp#test
+
+      - run: vp run mcp#deploy --force
+        env:
+          CF_SEND_TELEMETRY: "false"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
