@@ -15,6 +15,7 @@ export default defineConfig(({ mode }) => ({
     unsafe: {
       metadata: { keep_bindings: ["plain_text", "json", "secret_text", "secret_key"] },
     },
-    observability: { logs: { enabled: true, invocationLogs: false } },
+    // traces で 1 回ごとの CPU 時間を残す。無料枠の上限は 10 ms。
+    observability: { logs: { enabled: true, invocationLogs: false }, traces: { enabled: true } },
   },
 }));
