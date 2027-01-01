@@ -185,18 +185,21 @@ describe("get_overview の集計", () => {
   );
 
   it("JST 0 時ちょうどの 30 日集計は基準の初日を含む", async () => {
-    fixture.insert(MIDNIGHT - 58 * DAY - 20_000, 100);
-    fixture.insert(MIDNIGHT - 58 * DAY + HOUR - 20_000, 110);
-    fixture.insert(MIDNIGHT, 110);
+    for (let hour = 0; hour <= 24; hour++) {
+      fixture.insert(MIDNIGHT - 58 * DAY + hour * HOUR - 20_000, 100 + hour * 10);
+    }
+    fixture.insert(MIDNIGHT, 400);
     const { today, ranges } = await overview();
 
     expect(today.hourly).toEqual([]);
     expect(ranges["30d"]).toMatchObject({
       from: "2026-02-08T00:00:00+09:00",
       last_point_complete: true,
-      usual_kwh: 30,
+      total_kwh: null,
+      usual_kwh: 720,
+      difference_kwh: null,
     });
-    expect(ranges["30d"].points[0].usual_kwh).toBe(1);
+    expect(ranges["30d"].points[0].usual_kwh).toBe(24);
   });
 
   it("履歴が短くても利用できる基準だけで比較する", async () => {
@@ -216,17 +219,73 @@ describe("get_overview の集計", () => {
     const { today, yesterday, ranges } = await overview();
 
     expect(today).toMatchObject({
-      total_kwh: 0,
+      total_kwh: null,
       usual_kwh_by_now: null,
       difference_kwh: null,
       hourly: [{ hour: 0, kwh: null, usual_kwh: null, complete: false }],
     });
-    expect(yesterday.peak).toBeNull();
+    expect(yesterday).toMatchObject({ total_kwh: null, peak: null });
     for (const range of Object.values(ranges)) {
       expect(range).toMatchObject({ usual_kwh: null, difference_kwh: null, max: null });
       expect(range.points.every(({ usual_kwh }) => usual_kwh === null)).toBe(true);
     }
     expect(ranges["7d"].daily_average_kwh).toBeNull();
+    expect(ranges["7d"].three_hour_blocks.usual_kwh).toEqual(Array(8).fill(null));
+  });
+
+  // 毎時 1 kWh ずつ増える 65 日分。outages の区間だけ計測が抜ける。
+  function steadyHistory(now: number, outages: [from: number, to: number][] = []) {
+    const first = MIDNIGHT - 65 * DAY;
+    for (let time = first; time <= now; time += 6 * 60_000) {
+      if (outages.some(([from, to]) => time >= from && time < to)) continue;
+      fixture.insert(time, Math.floor((time - first) / (6 * 60_000)));
+    }
+  }
+
+  it("JST 0 時をまたぐ短い欠測では、日合計を前後の計測から按分する", async () => {
+    const now = MIDNIGHT + 18 * HOUR;
+    steadyHistory(now, [[MIDNIGHT - 0.3 * HOUR, MIDNIGHT + 0.1 * HOUR]]);
+    const { today, yesterday, ranges } = await overview();
+
+    expect(today.hourly[0].kwh).toBeNull();
+    expect(today.total_kwh).toBeCloseTo(18, 0);
+    expect(Math.abs(today.difference_kwh ?? Infinity)).toBeLessThan(0.3);
+    expect(yesterday.total_kwh).toBeCloseTo(24, 0);
+    expect(ranges["30d"].points.every(({ kwh }) => kwh !== null)).toBe(true);
+  });
+
+  it("期間の始まりと途中が短く欠測しても、期間の合計と普段の差がずれない", async () => {
+    const weekStart = MIDNIGHT - 6 * DAY;
+    const middle = MIDNIGHT - 3 * DAY;
+    steadyHistory(MIDNIGHT + 10.5 * HOUR, [
+      [weekStart - 0.2 * HOUR, weekStart + 0.1 * HOUR],
+      [middle - 0.2 * HOUR, middle + 0.1 * HOUR],
+    ]);
+    const { total_kwh, difference_kwh } = (await overview()).ranges["7d"];
+
+    expect(Math.abs((total_kwh ?? 0) - 154.5)).toBeLessThan(0.3);
+    expect(Math.abs(difference_kwh ?? Infinity)).toBeLessThan(0.3);
+  });
+
+  it("JST 0 時をまたぐ長い欠測では、日合計を 0 ではなく欠測にする", async () => {
+    steadyHistory(MIDNIGHT + 18 * HOUR, [[MIDNIGHT - 5 * HOUR, MIDNIGHT + 5 * HOUR]]);
+    const { today, yesterday, ranges } = await overview();
+
+    expect(today).toMatchObject({ total_kwh: null, difference_kwh: null });
+    expect(yesterday.total_kwh).toBeNull();
+    expect(ranges["7d"].points.slice(-2).map(({ kwh }) => kwh)).toEqual([null, null]);
+    expect(Math.abs((ranges["7d"].total_kwh ?? 0) - 162)).toBeLessThan(0.3);
+  });
+
+  it("基準に一度も計測がない時刻を 0 とみなさない", async () => {
+    for (let hour = 15; hour <= 34; hour++) {
+      fixture.insert(MIDNIGHT - DAY + hour * HOUR - 20_000, hour * 10);
+    }
+    fixture.insert(MIDNIGHT + 10.5 * HOUR, 345);
+    const { today, ranges } = await overview();
+
+    expect(today).toMatchObject({ total_kwh: 10.5, usual_kwh_by_now: null, difference_kwh: null });
+    expect(today.hourly[0]).toMatchObject({ kwh: 1, usual_kwh: null });
     expect(ranges["7d"].three_hour_blocks.usual_kwh).toEqual(Array(8).fill(null));
   });
 
