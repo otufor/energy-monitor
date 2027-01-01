@@ -11,12 +11,13 @@ import {
 
 type PeakRow = { ts: string; watts: number };
 type LatestRow = PeakRow & CumSample;
-type MarkRow = { boundary: string; cum_raw: number | null; cum_kwh: number | null };
+type MarkRow = { hour: number; cum_raw: number | null; cum_kwh: number | null };
 
 export type Snapshot = {
   latest: CumSample & { time: number; watts: number };
   peak: { time: number; watts: number } | null;
-  marks: ReadonlyMap<number, CumSample | null>;
+  /** from から 1 時間ごとの、各時刻の直前の計測。10 分以内になければ null。 */
+  marks: { from: number; readings: (CumSample | null)[] };
 };
 
 const LATEST = "SELECT ts, watts, cum_raw, cum_kwh FROM power_log ORDER BY ts DESC LIMIT 1";
@@ -28,12 +29,12 @@ ORDER BY watts DESC, ts LIMIT 1`;
 
 // 毎時境界から10分以内の直前の計測行を、ts の索引で引く。
 const MARKS = `
-WITH RECURSIVE hours(boundary) AS (
-  SELECT ?
+WITH RECURSIVE hours(hour, boundary) AS (
+  SELECT 0, ?1
   UNION ALL
-  SELECT datetime(boundary, '+1 hour') FROM hours WHERE boundary < ?
+  SELECT hour + 1, datetime(boundary, '+1 hour') FROM hours WHERE boundary < ?2
 )
-SELECT hours.boundary, p.cum_raw, p.cum_kwh
+SELECT hours.hour, p.cum_raw, p.cum_kwh
 FROM hours
 LEFT JOIN power_log p ON p.id = (
   SELECT id FROM power_log
@@ -57,20 +58,17 @@ export async function readSnapshot(db: D1Database): Promise<Snapshot | null> {
   ]);
 
   const peak = peaks.results.find((row) => "ts" in row);
-  const marksByTime = new Map<number, CumSample | null>();
+  const readings: (CumSample | null)[] = [];
   for (const row of marks.results) {
-    if ("boundary" in row) {
-      const { boundary, cum_raw, cum_kwh } = row;
-      marksByTime.set(
-        fromDbTimestamp(boundary),
-        cum_raw === null || cum_kwh === null ? null : { cum_raw, cum_kwh },
-      );
+    if ("hour" in row) {
+      const { hour, cum_raw, cum_kwh } = row;
+      readings[hour] = cum_raw === null || cum_kwh === null ? null : { cum_raw, cum_kwh };
     }
   }
 
   return {
     latest: { time: now, watts: latest.watts, cum_raw: latest.cum_raw, cum_kwh: latest.cum_kwh },
     peak: peak ? { time: fromDbTimestamp(peak.ts), watts: peak.watts } : null,
-    marks: marksByTime,
+    marks: { from: firstMark, readings },
   };
 }

@@ -1,9 +1,4 @@
-import {
-  periodConsumptionKwh,
-  previousJstDate,
-  sampleDeltaKwh,
-  todayJstDateString,
-} from "@energy-monitor/types";
+import { previousJstDate, sampleDeltaKwh, todayJstDateString } from "@energy-monitor/types";
 import type { Snapshot } from "./store";
 import {
   BASELINE_DAYS,
@@ -77,26 +72,26 @@ const blockLabel = (hour: number): string => `${hour}–${hour + BLOCK_HOURS}時
 export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
   const now = latest.time;
   const today = startOfJstDay(now);
-  const markAt = (time: number) => (time === now ? latest : (marks.get(time) ?? null));
+
+  // 先頭からの累計使用量 (kWh)。一周と欠測をここで吸収し、以後の期間計算は引き算だけにする。
+  let previous = null;
+  let used = 0;
+  const usedAtMark: (number | null)[] = [];
+  for (const reading of marks.readings) {
+    if (reading && previous) used += sampleDeltaKwh(previous, reading);
+    usedAtMark.push(reading && used);
+    previous = reading ?? previous;
+  }
+  const usedNow = previous ? used + sampleDeltaKwh(previous, latest) : 0;
+  const usedAt = (time: number): number | null =>
+    time >= now ? usedNow : (usedAtMark[(time - marks.from) / HOUR_MS] ?? null);
 
   const span = (from: number, to: number): number | null => {
-    const end = Math.min(to, now);
-    const first = markAt(from);
-    const last = markAt(end);
-    if (!first || !last) return null;
-    if (from === end) return 0;
-
-    // 途中の欠測は飛ばして、前後の積算値の差から使用量を求める。
-    const samples = [first];
-    for (let time = from + HOUR_MS; time < end; time += HOUR_MS) {
-      const sample = markAt(time);
-      if (sample) samples.push(sample);
-    }
-    samples.push(last);
-    return periodConsumptionKwh(samples);
+    const first = usedAt(from);
+    const last = usedAt(to);
+    return first === null || last === null ? null : last - first;
   };
 
-  const hourlyKwh = new Map<number, number | null>();
   const baseline = (before: number): number[] | null => {
     let hasBaseline = false;
     const averages = Array.from({ length: 24 }, (_, hour) => {
@@ -104,13 +99,7 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
       let count = 0;
       for (let day = 1; day <= BASELINE_DAYS; day++) {
         const time = before - day * DAY_MS + hour * HOUR_MS;
-        let usage = hourlyKwh.get(time);
-        if (usage === undefined) {
-          const first = markAt(time);
-          const last = markAt(time + HOUR_MS);
-          usage = first && last ? sampleDeltaKwh(first, last) : null;
-          hourlyKwh.set(time, usage);
-        }
+        const usage = span(time, time + HOUR_MS);
         if (usage !== null) {
           sum += usage;
           count++;

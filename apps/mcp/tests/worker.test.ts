@@ -118,4 +118,56 @@ describe("MCP Worker", () => {
       await client.close();
     }
   });
+
+  it("D1 の読み取りに失敗したら内部の情報を出さずに MCP ツールエラーを返す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fixture.sqlite.exec("DROP TABLE power_log");
+    const client = await connect({ Authorization: `Bearer ${KEY}` });
+    try {
+      const result = await client.callTool({ name: "get_overview", arguments: {} });
+      expect(result).toMatchObject({
+        isError: true,
+        content: [{ type: "text", text: "電力の計測記録を読み取れませんでした。" }],
+      });
+      expect(console.error).toHaveBeenCalledOnce();
+    } finally {
+      await client.close();
+    }
+  });
+
+  const post = (body: string) =>
+    worker.fetch(
+      new Request("https://worker.example/mcp", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${KEY}` },
+        body,
+      }),
+      { DB: fixture.db, API_KEY: KEY },
+    );
+  const result = async (message: object) => {
+    const text = await (await post(JSON.stringify({ jsonrpc: "2.0", id: 1, ...message }))).text();
+    return JSON.parse(text.replace("event: message\ndata: ", ""));
+  };
+
+  it.each([
+    { requested: "2025-06-18", negotiated: "2025-06-18" },
+    { requested: "2099-01-01", negotiated: "2025-11-25" },
+  ])("initialize は $requested に $negotiated で応じる", async ({ requested, negotiated }) => {
+    expect(
+      await result({ method: "initialize", params: { protocolVersion: requested } }),
+    ).toMatchObject({ id: 1, result: { protocolVersion: negotiated } });
+  });
+
+  it("扱えないリクエストを JSON-RPC のエラーにし、通知には 202 を返す", async () => {
+    expect(await result({ method: "resources/list" })).toMatchObject({ error: { code: -32601 } });
+    expect(await result({ method: "tools/call", params: { name: "other" } })).toMatchObject({
+      error: { code: -32602 },
+    });
+    expect((await post("{")).status).toBe(400);
+    expect((await post("[]")).status).toBe(400);
+    const notification = await post('{"jsonrpc":"2.0","method":"notifications/initialized"}');
+    expect(notification.status).toBe(202);
+    expect(await notification.text()).toBe("");
+    expect(fixture.statements).toEqual([]);
+  });
 });
