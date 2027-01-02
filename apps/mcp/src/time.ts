@@ -1,7 +1,7 @@
 export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
 export const JST_OFFSET_MS = 9 * HOUR_MS;
-export const BASELINE_DAYS = 28;
+export const BASELINE_DAYS = 14;
 export const LONG_RANGE_DAYS = 30;
 
 export const fromDbTimestamp = (ts: string): number => Date.parse(ts.replace(" ", "T") + "Z");

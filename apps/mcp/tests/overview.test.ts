@@ -141,13 +141,30 @@ describe("get_overview の集計", () => {
       ...today.hourly.map(({ kwh }) => kwh),
       ...Array(13).fill(null),
     ]);
-    const usual = (firstDay: number) =>
-      Array.from({ length: 24 }, (_, hour) => {
-        const days = Array.from({ length: 28 }, (_, index) => firstDay - 28 + index);
-        return expect.closeTo(sum(days.map((day) => usage(day + 60, hour) / 10)) / 28, 2);
-      });
-    expect(ranges["7d"].usual_hourly_kwh).toEqual(usual(-6));
-    expect(ranges["30d"].usual_hourly_kwh).toEqual(usual(-29));
+    // 普段の値は、どの画面でも、その日の直前 14 日間の同じ時刻の平均になる。
+    const usual = (day: number, hour: number) =>
+      sum(Array.from({ length: 14 }, (_, index) => usage(day + 60 - 14 + index, hour) / 10)) / 14;
+    const hours = [...Array(24).keys()];
+    for (const [index, { usual_kwh }] of hourly_by_day.entries()) {
+      const day = index - 29;
+      expect(usual_kwh).toEqual(hours.map((hour) => expect.closeTo(usual(day, hour), 2)));
+      if (day === 0) continue;
+      const total = sum(hours.map((hour) => usual(day, hour)));
+      expect(ranges["30d"].points[index].usual_kwh).toBeCloseTo(total, 2);
+      if (day >= -6) expect(ranges["7d"].points[day + 6].usual_kwh).toBeCloseTo(total, 2);
+    }
+    expect(today.hourly.map(({ usual_kwh }) => usual_kwh)).toEqual(
+      hours.slice(0, 11).map((h) => expect.closeTo(usual(0, h) * (h === 10 ? 0.5 : 1), 2)),
+    );
+    expect(ranges["24h"].points[0]).toMatchObject({
+      label: "11時",
+      usual_kwh: expect.closeTo(usual(-1, 11), 2),
+    });
+    const weekDays = [-6, -5, -4, -3, -2, -1, 0];
+    expect(ranges["7d"].three_hour_blocks.usual_kwh[1]).toBeCloseTo(
+      sum(weekDays.flatMap((day) => [3, 4, 5].map((hour) => usual(day, hour)))) / 7,
+      2,
+    );
   });
 
   it("cum_raw が 999,999 から 0 に一周しても使用量を保つ", async () => {
@@ -224,7 +241,7 @@ describe("get_overview の集計", () => {
 
   it("JST 0 時ちょうどの 30 日集計は基準の初日を含む", async () => {
     for (let hour = 0; hour <= 24; hour++) {
-      fixture.insert(MIDNIGHT - 58 * DAY + hour * HOUR - 20_000, 100 + hour * 10);
+      fixture.insert(MIDNIGHT - 44 * DAY + hour * HOUR - 20_000, 100 + hour * 10);
     }
     fixture.insert(MIDNIGHT, 400);
     const { today, ranges } = await overview();
@@ -234,10 +251,10 @@ describe("get_overview の集計", () => {
       from: "2026-02-08T00:00:00+09:00",
       last_point_complete: true,
       total_kwh: null,
-      usual_kwh: 720,
+      usual_kwh: null,
       difference_kwh: null,
     });
-    expect(ranges["30d"].points[0].usual_kwh).toBe(24);
+    expect(ranges["30d"].points.slice(0, 2).map(({ usual_kwh }) => usual_kwh)).toEqual([24, null]);
   });
 
   it("履歴が短くても利用できる基準だけで比較する", async () => {
