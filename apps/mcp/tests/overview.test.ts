@@ -115,7 +115,7 @@ describe("get_overview の集計", () => {
 
   it("直近 30 日の各日を 1 時間ごとに返し、日合計と普段の値が日別の棒と合う", async () => {
     // 日ごと、時刻ごとに違う使用量にして、日や時刻の取り違えを見つける。
-    const usage = (day: number, hour: number) => (day % 5) + hour;
+    const usage = (day: number, hour: number) => day + hour;
     let raw = 0;
     for (let day = -58; day <= 0; day++) {
       for (let hour = 0; hour < (day === 0 ? 11 : 24); hour++) {
@@ -141,11 +141,13 @@ describe("get_overview の集計", () => {
       ...today.hourly.map(({ kwh }) => kwh),
       ...Array(13).fill(null),
     ]);
-    for (const { usual_hourly_kwh, points } of [ranges["7d"], ranges["30d"]]) {
-      expect(usual_hourly_kwh).toHaveLength(24);
-      // 0.01 kWh に丸めた 24 個の和なので、最大 0.12 kWh ずれる。
-      expect(Math.abs(sum(usual_hourly_kwh) - (points[0].usual_kwh ?? NaN))).toBeLessThan(0.121);
-    }
+    const usual = (firstDay: number) =>
+      Array.from({ length: 24 }, (_, hour) => {
+        const days = Array.from({ length: 28 }, (_, index) => firstDay - 28 + index);
+        return expect.closeTo(sum(days.map((day) => usage(day + 60, hour) / 10)) / 28, 2);
+      });
+    expect(ranges["7d"].usual_hourly_kwh).toEqual(usual(-6));
+    expect(ranges["30d"].usual_hourly_kwh).toEqual(usual(-29));
   });
 
   it("cum_raw が 999,999 から 0 に一周しても使用量を保つ", async () => {
