@@ -26,11 +26,7 @@ type Range<Unit extends "hour" | "day"> = {
   points: ({ label: string } & Usage)[];
 };
 
-type DailyRange = Range<"day"> & {
-  daily_average_kwh: number | null;
-  /** 0 時から 1 時間ごと。points の usual_kwh と同じ基準。 */
-  usual_hourly_kwh: (number | null)[];
-};
+type DailyRange = Range<"day"> & { daily_average_kwh: number | null };
 
 type DayUsage = { label: string; weekday: string; kwh: (number | null)[] };
 
@@ -63,12 +59,12 @@ export type Overview = {
     "7d": DailyRange & { three_hour_blocks: ThreeHourBlocks };
     "30d": DailyRange;
   };
-  /** 直近 30 日の、0 時から 1 時間ごとの使用量。label は ranges の points と同じ。 */
-  hourly_by_day: DayUsage[];
+  /** 直近 30 日の、0 時から 1 時間ごとの使用量と普段の値。label は ranges の points と同じ。 */
+  hourly_by_day: (DayUsage & { usual_kwh: (number | null)[] })[];
 };
 
-// 3.325 のような丸めの境目から浮動小数点の誤差を除く。
-const roundKwh = (kwh: number): number => Math.round(Number((kwh * 100).toFixed(6))) / 100;
+// 3.325 のような丸めの境目が、浮動小数点の誤差で切り捨てに落ちないよう、わずかに足す。
+const roundKwh = (kwh: number): number => Math.round(kwh * 100 + 1e-6) / 100;
 const roundUsage = (kwh: number | null): number | null => (kwh === null ? null : roundKwh(kwh));
 const difference = (total: number | null, usual: number | null): number | null =>
   total === null || usual === null ? null : roundKwh(total - usual);
@@ -124,14 +120,20 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
     return first === null || last === null ? null : last - first;
   };
 
-  /** before の直前 28 日間の、JST の時刻ごとの平均。計測がない時刻は null。 */
-  const baseline = (before: number): (number | null)[] =>
-    Array.from({ length: 24 }, (_, hour) => {
+  // marks の各時刻から 1 時間の使用量。普段の値は 30 日分を求めるので、ここで 1 回だけ計算する。
+  const usedInHour = usedAtMark.map((_, index) => {
+    const start = marks.from + index * HOUR_MS;
+    return span(start, start + HOUR_MS);
+  });
+
+  /** day の直前 14 日間の、JST の時刻ごとの平均。計測がない時刻は null。 */
+  const baseline = (day: number): (number | null)[] => {
+    const firstHour = (day - marks.from) / HOUR_MS;
+    return Array.from({ length: 24 }, (_, hour) => {
       let sum = 0;
       let count = 0;
-      for (let day = 1; day <= BASELINE_DAYS; day++) {
-        const time = before - day * DAY_MS + hour * HOUR_MS;
-        const usage = span(time, time + HOUR_MS);
+      for (let ago = 1; ago <= BASELINE_DAYS; ago++) {
+        const usage = usedInHour[firstHour + hour - ago * 24];
         if (usage !== null) {
           sum += usage;
           count++;
@@ -139,11 +141,18 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
       }
       return count ? sum / count : null;
     });
+  };
+  const baselines = new Map<number, (number | null)[]>();
+  const usualOn = (day: number): (number | null)[] => {
+    const known = baselines.get(day) ?? baseline(day);
+    baselines.set(day, known);
+    return known;
+  };
 
-  const usualIn = (base: (number | null)[], from: number, to: number): number | null => {
+  const usualIn = (from: number, to: number): number | null => {
     const hours = [];
     for (let time = from; time < Math.min(to, now); time += HOUR_MS) {
-      const usual = base[jstCalendar(time).getUTCHours()];
+      const usual = usualOn(startOfJstDay(time))[jstCalendar(time).getUTCHours()];
       hours.push(usual === null ? null : usual * Math.min(1, (now - time) / HOUR_MS));
     }
     return sumOrNull(hours);
@@ -153,7 +162,6 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
     const size = unit === "hour" ? HOUR_MS : DAY_MS;
     const end = Math.ceil((now + JST_OFFSET_MS) / size) * size - JST_OFFSET_MS;
     const from = end - count * size;
-    const base = baseline(startOfJstDay(from));
     const points = Array.from({ length: count }, (_, index) => {
       const start = from + index * size;
       const date = jstCalendar(start);
@@ -163,7 +171,7 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
             ? `${date.getUTCHours()}時`
             : `${date.getUTCMonth() + 1}/${date.getUTCDate()}`,
         kwh: unit === "hour" ? span(start, start + size) : totalBetween(start, start + size),
-        usual_kwh: usualIn(base, start, start + size),
+        usual_kwh: usualIn(start, start + size),
         complete: start + size <= now,
       };
     });
@@ -197,7 +205,7 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
       })),
     };
     const daily_average_kwh = completedCount ? roundKwh(completedTotal / completedCount) : null;
-    return { out, daily_average_kwh, from, base };
+    return { out, daily_average_kwh, from };
   }
 
   const last24Hours = range("直近24時間", "hour", 24);
@@ -221,26 +229,32 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
       };
     });
 
-  const todayBase = baseline(today);
   const hourly = [];
   for (let start = today; start < now; start += HOUR_MS) {
     hourly.push({
       hour: hourly.length,
       kwh: roundUsage(span(start, start + HOUR_MS)),
-      usual_kwh: roundUsage(usualIn(todayBase, start, start + HOUR_MS)),
+      usual_kwh: roundUsage(usualIn(start, start + HOUR_MS)),
       complete: start + HOUR_MS <= now,
     });
   }
   const todayTotal = roundUsage(totalBetween(today, now));
-  const todayUsual = roundUsage(usualIn(todayBase, today, now));
+  const todayUsual = roundUsage(usualIn(today, now));
   const inProgressBlock = BLOCK_STARTS.find((hour) => {
     const start = today + hour * HOUR_MS;
     return start < now && now < start + BLOCK_HOURS * HOUR_MS;
   });
+  /** 直近 7 日それぞれの普段の値を、時刻ごとに平均する。 */
+  const usualThisWeek = Array.from({ length: 24 }, (_, hour) => {
+    const sum = sumOrNull(
+      last7Days.out.points.map((_, index) => usualOn(last7Days.from + index * DAY_MS)[hour]),
+    );
+    return sum === null ? null : sum / last7Days.out.points.length;
+  });
   const threeHourBlocks: ThreeHourBlocks = {
     block_labels: BLOCK_STARTS.map(blockLabel),
     usual_kwh: BLOCK_STARTS.map((hour) =>
-      roundUsage(sumOrNull(last7Days.base.slice(hour, hour + BLOCK_HOURS))),
+      roundUsage(sumOrNull(usualThisWeek.slice(hour, hour + BLOCK_HOURS))),
     ),
     days: usageByDay(last7Days, BLOCK_HOURS),
     incomplete_block_of_last_day:
@@ -248,7 +262,7 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
   };
 
   return {
-    notice: "自宅の実測値。usual は、その期間が始まる直前28日間の同じ時刻の平均。null は欠測。",
+    notice: "自宅の実測値。usual は、それぞれの日の直前14日間の同じ時刻の平均。null は欠測。",
     generated_at: toJstTimestamp(now),
     current_watts: latest.watts,
     today: {
@@ -269,15 +283,13 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
       "7d": {
         ...last7Days.out,
         daily_average_kwh: last7Days.daily_average_kwh,
-        usual_hourly_kwh: last7Days.base.map(roundUsage),
         three_hour_blocks: threeHourBlocks,
       },
-      "30d": {
-        ...last30Days.out,
-        daily_average_kwh: last30Days.daily_average_kwh,
-        usual_hourly_kwh: last30Days.base.map(roundUsage),
-      },
+      "30d": { ...last30Days.out, daily_average_kwh: last30Days.daily_average_kwh },
     },
-    hourly_by_day: usageByDay(last30Days, 1),
+    hourly_by_day: usageByDay(last30Days, 1).map((day, index) => ({
+      ...day,
+      usual_kwh: usualOn(last30Days.from + index * DAY_MS).map(roundUsage),
+    })),
   };
 }
