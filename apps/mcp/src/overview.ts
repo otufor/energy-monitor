@@ -26,12 +26,18 @@ type Range<Unit extends "hour" | "day"> = {
   points: ({ label: string } & Usage)[];
 };
 
-type DailyRange = Range<"day"> & { daily_average_kwh: number | null };
+type DailyRange = Range<"day"> & {
+  daily_average_kwh: number | null;
+  /** 0 時から 1 時間ごと。points の usual_kwh と同じ基準。 */
+  usual_hourly_kwh: (number | null)[];
+};
+
+type DayUsage = { label: string; weekday: string; kwh: (number | null)[] };
 
 type ThreeHourBlocks = {
   block_labels: string[];
   usual_kwh: (number | null)[];
-  days: { label: string; weekday: string; kwh: (number | null)[] }[];
+  days: DayUsage[];
   incomplete_block_of_last_day: string | null;
 };
 
@@ -57,6 +63,8 @@ export type Overview = {
     "7d": DailyRange & { three_hour_blocks: ThreeHourBlocks };
     "30d": DailyRange;
   };
+  /** 直近 30 日の、0 時から 1 時間ごとの使用量。label は ranges の points と同じ。 */
+  hourly_by_day: DayUsage[];
 };
 
 // 3.325 のような丸めの境目から浮動小数点の誤差を除く。
@@ -196,6 +204,23 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
   const last7Days = range("直近7日", "day", 7);
   const last30Days = range("直近30日", "day", LONG_RANGE_DAYS);
 
+  /** 1 日を blockHours 時間ごとに区切った使用量。まだ来ていない区間は null。 */
+  const usageByDay = (
+    { out, from }: { out: Range<"day">; from: number },
+    blockHours: number,
+  ): DayUsage[] =>
+    out.points.map(({ label }, index) => {
+      const day = from + index * DAY_MS;
+      return {
+        label,
+        weekday: "日月火水木金土"[jstCalendar(day).getUTCDay()],
+        kwh: Array.from({ length: 24 / blockHours }, (_, block) => {
+          const start = day + block * blockHours * HOUR_MS;
+          return start < now ? roundUsage(span(start, start + blockHours * HOUR_MS)) : null;
+        }),
+      };
+    });
+
   const todayBase = baseline(today);
   const hourly = [];
   for (let start = today; start < now; start += HOUR_MS) {
@@ -217,17 +242,7 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
     usual_kwh: BLOCK_STARTS.map((hour) =>
       roundUsage(sumOrNull(last7Days.base.slice(hour, hour + BLOCK_HOURS))),
     ),
-    days: last7Days.out.points.map(({ label }, index) => {
-      const day = last7Days.from + index * DAY_MS;
-      return {
-        label,
-        weekday: "日月火水木金土"[jstCalendar(day).getUTCDay()],
-        kwh: BLOCK_STARTS.map((hour) => {
-          const start = day + hour * HOUR_MS;
-          return start < now ? roundUsage(span(start, start + BLOCK_HOURS * HOUR_MS)) : null;
-        }),
-      };
-    }),
+    days: usageByDay(last7Days, BLOCK_HOURS),
     incomplete_block_of_last_day:
       inProgressBlock === undefined ? null : blockLabel(inProgressBlock),
   };
@@ -254,9 +269,15 @@ export function buildOverview({ latest, peak, marks }: Snapshot): Overview {
       "7d": {
         ...last7Days.out,
         daily_average_kwh: last7Days.daily_average_kwh,
+        usual_hourly_kwh: last7Days.base.map(roundUsage),
         three_hour_blocks: threeHourBlocks,
       },
-      "30d": { ...last30Days.out, daily_average_kwh: last30Days.daily_average_kwh },
+      "30d": {
+        ...last30Days.out,
+        daily_average_kwh: last30Days.daily_average_kwh,
+        usual_hourly_kwh: last30Days.base.map(roundUsage),
+      },
     },
+    hourly_by_day: usageByDay(last30Days, 1),
   };
 }

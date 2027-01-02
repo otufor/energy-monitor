@@ -113,6 +113,41 @@ describe("get_overview の集計", () => {
     expect(blocks.incomplete_block_of_last_day).toBe("9–12時");
   });
 
+  it("直近 30 日の各日を 1 時間ごとに返し、日合計と普段の値が日別の棒と合う", async () => {
+    // 日ごと、時刻ごとに違う使用量にして、日や時刻の取り違えを見つける。
+    const usage = (day: number, hour: number) => (day % 5) + hour;
+    let raw = 0;
+    for (let day = -58; day <= 0; day++) {
+      for (let hour = 0; hour < (day === 0 ? 11 : 24); hour++) {
+        fixture.insert(MIDNIGHT + day * DAY + hour * HOUR - 20_000, raw);
+        raw += usage(day + 60, hour);
+      }
+    }
+    fixture.insert(MIDNIGHT + 10.5 * HOUR, raw);
+    const { hourly_by_day, ranges, today } = await overview();
+
+    expect(hourly_by_day).toHaveLength(30);
+    expect(hourly_by_day.map(({ label }) => label)).toEqual(
+      ranges["30d"].points.map(({ label }) => label),
+    );
+    const yesterday = hourly_by_day[28];
+    expect(yesterday).toMatchObject({ label: "3/9", weekday: "月" });
+    expect(yesterday.kwh).toEqual(Array.from({ length: 24 }, (_, hour) => usage(59, hour) / 10));
+    const sum = (values: (number | null)[]) => values.reduce<number>((a, b) => a + (b ?? 0), 0);
+    for (const [index, { kwh }] of hourly_by_day.entries()) {
+      expect(sum(kwh)).toBeCloseTo(ranges["30d"].points[index].kwh ?? NaN, 1);
+    }
+    expect(hourly_by_day[29].kwh).toEqual([
+      ...today.hourly.map(({ kwh }) => kwh),
+      ...Array(13).fill(null),
+    ]);
+    for (const { usual_hourly_kwh, points } of [ranges["7d"], ranges["30d"]]) {
+      expect(usual_hourly_kwh).toHaveLength(24);
+      // 0.01 kWh に丸めた 24 個の和なので、最大 0.12 kWh ずれる。
+      expect(Math.abs(sum(usual_hourly_kwh) - (points[0].usual_kwh ?? NaN))).toBeLessThan(0.121);
+    }
+  });
+
   it("cum_raw が 999,999 から 0 に一周しても使用量を保つ", async () => {
     const firstBoundary = MIDNIGHT - 57 * DAY;
     const lastMarkBeforeWrap = MIDNIGHT + 5 * HOUR;
@@ -130,12 +165,13 @@ describe("get_overview の集計", () => {
 
   it("10 分を超えた計測行と欠測の時刻は null になり、日合計は前後の積算値から求める", async () => {
     constantHistory({ missing: true });
-    const { today, ranges } = await overview();
+    const { today, ranges, hourly_by_day } = await overview();
 
     expect(today.hourly.slice(1, 6).map(({ kwh }) => kwh)).toEqual([1, null, null, null, 1]);
     expect(today.total_kwh).toBe(10.5);
     expect(ranges["24h"].total_kwh).toBe(23.5);
     expect(ranges["7d"].three_hour_blocks.days.at(-1)?.kwh.slice(0, 3)).toEqual([null, null, 3]);
+    expect(hourly_by_day.at(-1)?.kwh.slice(1, 6)).toEqual([1, null, null, null, 1]);
   });
 
   it.each([
