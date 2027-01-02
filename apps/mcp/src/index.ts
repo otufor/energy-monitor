@@ -19,7 +19,7 @@ const overviewTool = (db: D1Database): Tool => ({
     name: "get_overview",
     title: "自宅の電力のまとめ",
     description:
-      "自宅の実測値を返す。現在の瞬時電力 (W)、今日の1時間ごとの使用量 (kWh) と普段との差、昨日の合計とピーク、直近24時間・7日・30日の集計を含む。7d の three_hour_blocks は各日の3時間ごとの使用量。計測の分解能は 0.1 kWh。generated_at は最後に計測した日本時間。null は欠測。",
+      "自宅の実測値を返す。現在の瞬時電力 (W)、今日の1時間ごとの使用量 (kWh) と普段との差、昨日の合計とピーク、直近24時間・7日・30日の集計を含む。7d の three_hour_blocks は各日の3時間ごと、hourly_by_day は直近30日の各日の1時間ごとの使用量。計測の分解能は 0.1 kWh。generated_at は最後に計測した日本時間。null は欠測。",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
